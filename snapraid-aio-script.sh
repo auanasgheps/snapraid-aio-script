@@ -361,6 +361,7 @@ main() {
     else
       "$SNAPRAID_BIN" -c "$SNAPRAID_CONF" -q sync
     fi
+    SYNC_EXIT=$?
     close_output_and_wait
     output_to_file_screen
     echo "\`\`\`"
@@ -368,16 +369,21 @@ main() {
     echo "SYNC finished [$((SYNC_ELAPSED / 60))m $((SYNC_ELAPSED % 60))s]"
     mklog "INFO: SnapRAID SYNC Job finished"
     JOBS_DONE="$JOBS_DONE + SYNC"
-    # insert SYNC marker to 'Everything OK' or 'Nothing to do' string to
-    # differentiate it from SCRUB job later
-    sed_me "
-      s/^Everything OK/${SYNC_MARKER} Everything OK/g;
-      s/^Nothing to do/${SYNC_MARKER} Nothing to do/g" "$TMP_OUTPUT"
-    # Remove any warning flags if set previously. This is done in this step to
-    # take care of scenarios when user has manually synced or restored deleted
-    # files and we will have missed it in the checks above.
-    if [ -e "$SYNC_WARN_FILE" ]; then
-      rm "$SYNC_WARN_FILE"
+    if [ "$SYNC_EXIT" -eq 0 ]; then
+      # insert SYNC marker to 'Everything OK' or 'Nothing to do' string to
+      # differentiate it from SCRUB job later (only on clean exit, since
+      # PREHASH=1 prints its own 'Everything OK' before the sync pass)
+      sed_me "
+        s/^Everything OK/${SYNC_MARKER} Everything OK/g;
+        s/^Nothing to do/${SYNC_MARKER} Nothing to do/g" "$TMP_OUTPUT"
+      # Remove any warning flags if set previously. This is done in this step to
+      # take care of scenarios when user has manually synced or restored deleted
+      # files and we will have missed it in the checks above.
+      if [ -e "$SYNC_WARN_FILE" ]; then
+        rm "$SYNC_WARN_FILE"
+      fi
+    else
+      mklog "WARN: SnapRAID SYNC Job exited with non-zero status ($SYNC_EXIT)"
     fi
   fi
 
@@ -770,10 +776,12 @@ chk_scrub_settings() {
 
 run_scrub() {
   SCRUB_START=$SECONDS
+  SCRUB_NEW_EXIT=0
   if [ "$SCRUB_NEW" -eq 1 ]; then
     echo "SCRUB New Blocks [$(date)]"
     echo "\`\`\`"
     "$SNAPRAID_BIN" -c "$SNAPRAID_CONF" -p new -q scrub
+    SCRUB_NEW_EXIT=$?
     close_output_and_wait
     output_to_file_screen
     echo "\`\`\`"
@@ -781,6 +789,7 @@ run_scrub() {
   echo "SCRUB Previous Blocks [$(date)]"
   echo "\`\`\`"
   "$SNAPRAID_BIN" -c "$SNAPRAID_CONF" -p "$SCRUB_PERCENT" -o "$SCRUB_AGE" -q scrub
+  SCRUB_EXIT=$?
   close_output_and_wait
   output_to_file_screen
   echo "\`\`\`"
@@ -788,16 +797,20 @@ run_scrub() {
   echo "SCRUB finished [$((SCRUB_ELAPSED / 60))m $((SCRUB_ELAPSED % 60))s]"
   mklog "INFO: SnapRAID SCRUB Job(s) finished"
   JOBS_DONE="$JOBS_DONE + SCRUB"
-  # insert SCRUB marker to 'Everything OK' or 'Nothing to do' string to
-  # differentiate it from SYNC job above
-  sed_me "
-    s/^Everything OK/${SCRUB_MARKER} Everything OK/g;
-    s/^Nothing to do/${SCRUB_MARKER} Nothing to do/g" "$TMP_OUTPUT"
-  # Remove the warning flag if set previously. This is done now to
-  # take care of scenarios when user has manually synced or restored
-  # deleted files and we will have missed it in the checks above.
-  if [ -e "$SCRUB_COUNT_FILE" ]; then
-    rm "$SCRUB_COUNT_FILE"
+  if [ "$SCRUB_NEW_EXIT" -eq 0 ] && [ "$SCRUB_EXIT" -eq 0 ]; then
+    # insert SCRUB marker to 'Everything OK' or 'Nothing to do' string to
+    # differentiate it from SYNC job above (only when all scrub passes exit 0)
+    sed_me "
+      s/^Everything OK/${SCRUB_MARKER} Everything OK/g;
+      s/^Nothing to do/${SCRUB_MARKER} Nothing to do/g" "$TMP_OUTPUT"
+    # Remove the warning flag if set previously. This is done now to
+    # take care of scenarios when user has manually synced or restored
+    # deleted files and we will have missed it in the checks above.
+    if [ -e "$SCRUB_COUNT_FILE" ]; then
+      rm "$SCRUB_COUNT_FILE"
+    fi
+  else
+    mklog "WARN: SnapRAID SCRUB Job(s) exited with non-zero status (new=$SCRUB_NEW_EXIT, main=$SCRUB_EXIT)"
   fi
 }
 

@@ -11,8 +11,8 @@ for arg in "$@"; do
     continue
   fi
   case "$arg" in
-    -c) SKIP_NEXT=1 ;; # skip -c flag and its argument
-    -*) ;;             # skip other flags
+    -c|-p|-o) SKIP_NEXT=1 ;; # skip flags that take an argument
+    -*) ;;                   # skip other flags
     *) [ -z "$SUBCOMMAND" ] && SUBCOMMAND="$arg" ;;
   esac
 done
@@ -41,14 +41,17 @@ case "$SUBCOMMAND" in
     if [ -n "${TMP_OUTPUT:-}" ] && [ -f "$TMP_OUTPUT" ]; then
       cat "$FIXTURES_DIR/${MOCK_SCRUB_SCENARIO:-scrub_ok}.txt" >>"$TMP_OUTPUT"
     fi
-    exit 0
+    if [[ " $* " == *" -p new "* ]]; then
+      exit "${MOCK_SCRUB_NEW_EXIT:-0}"
+    fi
+    exit "${MOCK_SCRUB_EXIT:-0}"
     ;;
   sync)
     cat "$FIXTURES_DIR/${MOCK_SYNC_SCENARIO:-sync_ok}.txt"
     if [ -n "${TMP_OUTPUT:-}" ] && [ -f "$TMP_OUTPUT" ]; then
       cat "$FIXTURES_DIR/${MOCK_SYNC_SCENARIO:-sync_ok}.txt" >>"$TMP_OUTPUT"
     fi
-    exit 0
+    exit "${MOCK_SYNC_EXIT:-0}"
     ;;
   smart)
     cat "$FIXTURES_DIR/${MOCK_SMART_SCENARIO:-smart_report}.txt"

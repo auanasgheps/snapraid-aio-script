@@ -538,3 +538,31 @@ EOF
   [ "$status" -eq 0 ]
   [ ! -s "$MOCK_APPRISE_LOG" ]
 }
+
+@test "main: PREHASH=1 sync failure with file errors does not mark SYNC_MARKER, skips SCRUB, preserves SYNC_WARN_FILE, and triggers SEVERE WARNING" {
+  pgrep() { return 1; }
+  notify_warning() {
+    echo "NOTIFY_WARNING:$SUBJECT"
+  }
+  export MOCK_DIFF_SCENARIO="diff_adds_only"
+  export MOCK_SYNC_SCENARIO="sync_prehash_file_error"
+  export MOCK_SYNC_EXIT=1
+  echo "2" >"$SYNC_WARN_FILE"
+
+  run main --config "$CONF_FILE"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "**WARNING!** - Check output of SYNC job. Could not detect marker." ]]
+  [[ "$output" =~ "Not running SCRUB job." ]]
+  [[ "$output" =~ "NOTIFY_WARNING:[SEVERE WARNING] SYNC job ran but did not complete successfully" ]]
+
+  # SYNC_MARKER must not be inserted into TMP_OUTPUT
+  run grep -qw "SYNC -" "$TMP_OUTPUT"
+  [ "$status" -ne 0 ]
+
+  # SCRUB must not have been invoked
+  run grep -w "scrub" "$MOCK_SNAPRAID_LOG"
+  [ "$status" -ne 0 ]
+
+  # SYNC_WARN_FILE must be preserved when sync fails
+  [ -f "$SYNC_WARN_FILE" ]
+}

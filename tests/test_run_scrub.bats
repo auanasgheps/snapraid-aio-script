@@ -78,3 +78,29 @@ setup() {
   run grep "^SCRUB - Nothing to do" "$TMP_OUTPUT"
   [ "$status" -eq 0 ]
 }
+
+@test "run_scrub: non-zero exit skips SCRUB marker and preserves SCRUB_COUNT_FILE" {
+  export MOCK_SCRUB_EXIT=1
+  cat "$(dirname "$BATS_TEST_FILENAME")/fixtures/scrub_ok.txt" >"$TMP_OUTPUT"
+
+  run run_scrub
+  [ "$status" -eq 0 ]
+
+  run grep "^SCRUB -" "$TMP_OUTPUT"
+  [ "$status" -ne 0 ]
+  [ -f "$SCRUB_COUNT_FILE" ]
+}
+
+@test "run_scrub: SCRUB_NEW=1 with failing main scrub does not mark SCRUB marker and preserves SCRUB_COUNT_FILE" {
+  SCRUB_NEW=1
+  export MOCK_SCRUB_NEW_EXIT=0
+  export MOCK_SCRUB_EXIT=1
+  cat "$(dirname "$BATS_TEST_FILENAME")/fixtures/scrub_ok.txt" >"$TMP_OUTPUT"
+
+  run run_scrub
+  [ "$status" -eq 0 ]
+
+  run grep "^SCRUB -" "$TMP_OUTPUT"
+  [ "$status" -ne 0 ]
+  [ -f "$SCRUB_COUNT_FILE" ]
+}
