@@ -1164,23 +1164,292 @@ trim_log() {
     /^Rerun the sync command when finished\./d'
 }
 
+# Format email body (markdown + SnapRAID smart/status blocks) as responsive HTML.
+format_email_html() {
+  local py_script
+  read -r -d '' py_script <<'PYEOF' || true
+import html
+import re
+import sys
+
+import markdown
+
+FRAME_STYLE = "border:1px solid #d1d5db; border-radius:6px; padding:10px 12px; margin:8px 0;"
+PRE_SCROLL_STYLE = "overflow-x:auto; -webkit-overflow-scrolling:touch;"
+PRE_STYLE = (
+    "white-space:pre; font-family:monospace; font-size:12px; "
+    "line-height:1.4; margin:0;"
+)
+
+
+def wrap_pre(raw_text, framed):
+    escaped = html.escape(raw_text.strip("\n"))
+    style = f"{PRE_SCROLL_STYLE} {FRAME_STYLE}" if framed else f"{PRE_SCROLL_STYLE} margin:6px 0;"
+    return f'<div style="{style}"><pre style="{PRE_STYLE}">{escaped}</pre></div>'
+
+
+def render_bar_list(buckets, caption, framed):
+    bar_rows = []
+    for label, pct in buckets:
+        bar_rows.append(
+            "<tr>"
+            f'<td style="width:92px; white-space:nowrap; padding:4px 8px 4px 0; font-family:monospace; font-size:12px;">{html.escape(label)}</td>'
+            '<td style="padding:4px 0;">'
+            '<div style="width:100%; background:rgba(128,128,128,0.18); border-radius:4px; height:10px; overflow:hidden;">'
+            f'<div style="width:{pct}%; background:#4b5563; height:10px; border-radius:4px;"></div>'
+            "</div>"
+            "</td>"
+            f'<td style="width:42px; text-align:right; white-space:nowrap; padding:4px 0 4px 8px; font-family:monospace; font-size:12px;">{pct}%</td>'
+            "</tr>"
+        )
+
+    caption_html = ""
+    if caption:
+        caption_html = f'<div style="font-size:11px; opacity:0.75; margin-top:6px;">{html.escape(caption)}</div>'
+
+    outer_style = FRAME_STYLE if framed else "margin:8px 0;"
+    return (
+        f'<div style="{outer_style}">'
+        '<table style="width:100%; border-collapse:collapse;">'
+        + "".join(bar_rows)
+        + "</table>"
+        + caption_html
+        + "</div>"
+    )
+
+
+def render_code_block(inner_html):
+    raw_text = html.unescape(inner_html)
+    lines = raw_text.splitlines()
+
+    caption_idx = None
+    for idx, line in enumerate(lines):
+        if re.match(r"^\s*wait time \(total, less is better\)\s*$", line):
+            caption_idx = idx
+            break
+
+    if caption_idx is None or caption_idx < 2 or not re.match(r"^\s*\|[_-]+\s*$", lines[caption_idx - 1]):
+        return wrap_pre(raw_text, True)
+
+    row_pattern = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s+(\d+)%\s*\|")
+    start_idx = caption_idx - 1
+    wait_rows = []
+    while start_idx > 0:
+        m = row_pattern.match(lines[start_idx - 1])
+        if not m:
+            break
+        wait_rows.append((m.group(1), int(m.group(2))))
+        start_idx -= 1
+
+    if not wait_rows:
+        return wrap_pre(raw_text, True)
+
+    wait_rows.reverse()
+    parts = []
+    pre_lines = [l for l in lines[:start_idx] if l.strip()]
+    if pre_lines:
+        parts.append(wrap_pre("\n".join(pre_lines), False))
+    parts.append(render_bar_list(wait_rows, lines[caption_idx].strip(), False))
+    post_lines = [l for l in lines[caption_idx + 1 :] if l.strip()]
+    if post_lines:
+        parts.append(wrap_pre("\n".join(post_lines), False))
+    return f'<div style="{FRAME_STYLE}">' + "\n".join(parts) + "</div>"
+
+
+def render_smart_block(raw_text):
+    lines = raw_text.splitlines()
+    header_idx = None
+    for i in range(len(lines) - 1):
+        if (
+            "Temp" in lines[i]
+            and "Power" in lines[i]
+            and "Error" in lines[i]
+            and "FP" in lines[i]
+            and "Size" in lines[i]
+            and "Serial" in lines[i + 1]
+            and "Device" in lines[i + 1]
+            and "Disk" in lines[i + 1]
+        ):
+            header_idx = i + 2
+            break
+
+    if header_idx is None:
+        return wrap_pre(raw_text, True)
+
+    rows = []
+    footer_start = None
+    for idx in range(header_idx, len(lines)):
+        line = lines[idx].strip()
+        if not line or re.match(r"^-+$", line):
+            continue
+        parts = line.split()
+        if len(parts) == 8 and (parts[0].isdigit() or parts[0] == "-"):
+            rows.append((parts, False))
+        elif len(parts) == 6 and parts[5].lower() in ("average", "total"):
+            rows.append(([parts[0], parts[1], parts[2], parts[3], parts[4], "", "", parts[5]], True))
+        else:
+            footer_start = idx
+            break
+
+    if not rows:
+        return wrap_pre(raw_text, True)
+
+    headers = ["Temp (C)", "Power (days)", "Error", "FP", "Size (TB)", "Serial", "Device", "Disk"]
+    th_style = (
+        "padding:7px 10px; text-align:left; font-weight:600; white-space:nowrap; "
+        "border-bottom:1px solid #d1d5db; background:rgba(128,128,128,0.08);"
+    )
+    td_style = (
+        "padding:7px 10px; font-family:monospace; white-space:nowrap; "
+        "border-bottom:1px solid #e5e7eb;"
+    )
+
+    out = [
+        '<div style="overflow-x:auto; -webkit-overflow-scrolling:touch; margin:8px 0; '
+        'border:1px solid #d1d5db; border-radius:6px;">',
+        '<table style="width:100%; border-collapse:collapse; font-size:12px; text-align:left;">',
+        "<thead><tr>" + "".join(f'<th style="{th_style}">{h}</th>' for h in headers) + "</tr></thead>",
+        "<tbody>",
+    ]
+    for cols, is_summary in rows:
+        row_style = "font-weight:600; background:rgba(128,128,128,0.06);" if is_summary else ""
+        cells = "".join(f'<td style="{td_style}">{html.escape(c)}</td>' for c in cols)
+        out.append(f'<tr style="{row_style}">{cells}</tr>')
+    out.append("</tbody></table></div>")
+
+    if footer_start is not None:
+        footer_lines = [l.strip() for l in lines[footer_start:] if l.strip()]
+        if footer_lines:
+            footer_html = "<br />".join(html.escape(l) for l in footer_lines)
+            out.append(f'<p style="font-size:12px; margin:6px 0 0 0; opacity:0.85;">{footer_html}</p>')
+
+    return "\n".join(out)
+
+
+def render_status_block(raw_text):
+    lines = raw_text.splitlines()
+
+    # Locate the ASCII histogram (lines with '|' followed by a 'days ago' axis)
+    axis_idx = None
+    zero_idx = None
+    top_idx = None
+    for idx, line in enumerate(lines):
+        if "days ago" in line and idx > 0 and "|" in lines[idx - 1]:
+            axis_idx = idx
+            zero_idx = idx - 1
+            break
+
+    if axis_idx is None:
+        return wrap_pre(raw_text, True)
+
+    top_idx = zero_idx
+    while top_idx > 0 and "|" in lines[top_idx - 1]:
+        top_idx -= 1
+
+    graph_lines = lines[top_idx : zero_idx + 1]
+    axis_line = lines[axis_idx]
+    pre_graph = [l for l in lines[:top_idx] if l.strip()]
+    post_graph = [l for l in lines[axis_idx + 1 :] if l.strip()]
+
+    # Parse day buckets from the x-axis
+    bucket_matches = list(re.finditer(r"\d+", axis_line))
+    if not bucket_matches or not graph_lines:
+        return wrap_pre(raw_text, True)
+
+    bar_start = graph_lines[0].find("|") + 1
+    total_rows = len(graph_lines)
+    buckets = []
+    # Reverse so newest (0 days ago) appears first, matching Option 3 preview
+    for m in reversed(bucket_matches):
+        day_val = m.group(0)
+        col_lo = max(bar_start, m.start() - 1)
+        col_hi = m.end() + 2
+        height_rows = 0
+        # Walk from bottom (0%|) up to top (100%|)
+        for r_idx, g_line in enumerate(reversed(graph_lines), start=1):
+            segment = g_line[col_lo:col_hi] if len(g_line) > col_lo else ""
+            if "*" in segment or "o" in segment:
+                height_rows = r_idx
+        pct = round((height_rows * 100) / total_rows)
+        buckets.append((f"{day_val} days ago", pct))
+
+    parts = []
+    if pre_graph:
+        parts.append(wrap_pre("\n".join(pre_graph), False))
+
+    if post_graph:
+        summary_html = "<br />".join(html.escape(l.strip()) for l in post_graph)
+        parts.append(
+            f'<div style="font-size:12px; line-height:1.5; margin:6px 0;">{summary_html}</div>'
+        )
+
+    parts.append(render_bar_list(buckets, None, False))
+    return f'<div style="{FRAME_STYLE}">' + "\n".join(parts) + "</div>"
+
+
+def main():
+    raw_input = sys.stdin.read()
+    placeholders = {}
+
+    def extract_fenced(pattern, renderer, text):
+        def _repl(match):
+            heading = match.group(1)
+            block_body = match.group(2)
+            token = f"@@SNAPRAID_BLOCK_{len(placeholders)}@@"
+            placeholders[token] = renderer(block_body)
+            return f"{heading}\n\n{token}\n\n"
+
+        return re.sub(pattern, _repl, text, flags=re.MULTILINE | re.DOTALL)
+
+    text = extract_fenced(r"^(### SnapRAID Smart)\s*\n```\s*\n(.*?)```", render_smart_block, raw_input)
+    text = extract_fenced(r"^(### SnapRAID Status)\s*\n```\s*\n(.*?)```", render_status_block, text)
+
+    normalized_lines = []
+    for line in text.splitlines():
+        if line.strip() in placeholders:
+            normalized_lines.append("")
+            normalized_lines.append(line.strip())
+            normalized_lines.append("")
+        elif not line.strip() or re.match(r"^ -*$", line):
+            continue
+        else:
+            normalized_lines.append(line + "  ")
+
+    html_body = markdown.markdown("\n".join(normalized_lines))
+
+    # Ensure any remaining code blocks render wait-time charts as bars or scrollable <pre>
+    html_body = re.sub(
+        r"(?:<pre>)?<code>(.*?)</code>(?:</pre>)?",
+        lambda m: render_code_block(m.group(1)),
+        html_body,
+        flags=re.DOTALL,
+    )
+
+    for token, rendered in placeholders.items():
+        html_body = html_body.replace(f"<p>{token}</p>", rendered)
+        html_body = html_body.replace(token, rendered)
+
+    document = (
+        '<!DOCTYPE html><html><head><meta charset="UTF-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0"></head>'
+        '<body style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;'
+        'font-size:13px;line-height:1.5;margin:0;padding:12px;">'
+        f"{html_body}</body></html>"
+    )
+    sys.stdout.write(document)
+
+
+if __name__ == "__main__":
+    main()
+PYEOF
+  python3 -c "$py_script"
+}
+
 # Process and mail the email body read from stdin.
 send_mail() {
   local body
   body=$(cat)
-  # Send the raw $body and append the HTML.
-  # Try to workaround py markdown 2.6.8 issues:
-  # 1. Will not format code blocks with empty lines, so just remove
-  #    them.
-  # 2. A dash line inside of code block breaks it, so remove it.
-  # 3. Add trailing double-spaces ensures the line endings are
-  #    maintained.
-  # 4. The HTML code blocks need to be modified to use <pre></pre> to display
-  #    correctly.
-
-  body=$(echo "$body" | sed '/^[[:space:]]*$/d; /^ -*$/d; s/$/  /' \
-    | python3 -m markdown \
-    | sed 's/<code>/<pre>/;s%</code>%</pre>%')
+  body=$(echo "$body" | format_email_html)
 
   if [ -x "$HOOK_NOTIFICATION" ]; then
     echo -e "Notification user script is set. Calling it as user ${AIO_CALLER_USER:-nobody} [$(date)]"

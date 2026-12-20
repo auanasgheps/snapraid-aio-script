@@ -148,3 +148,115 @@ EOF
   run cat "$BATS_TEST_TMPDIR/hook.log"
   [[ "$output" =~ "HOOK CALLED: [COMPLETED] SnapRAID Job" ]]
 }
+
+@test "send_mail: renders SnapRAID Smart block as neutral HTML table" {
+  EMAIL_ADDRESS="admin@example.com"
+
+  run send_mail <<'EOF'
+### SnapRAID Smart
+```
+SnapRAID SMART report:
+   Temp  Power   Error   FP Size
+      C OnDays   Count        TB  Serial  Device    Disk
+      0      -       -  SSD  0.0  -  /dev/sda  DATA
+     44   1205       2   5% 12.0  ZVT1A9B20012  /dev/sdc  d3
+ -----------------------------------------------------------------------
+     22   1205       2   5% 12.0                            average
+The FP column is the estimated probability (in percentage) that the disk
+is going to fail in the next year.
+Probability that at least one disk is going to fail in the next year is 0%.
+```
+EOF
+
+  [ "$status" -eq 0 ]
+  [ -f "$MOCK_MAIL_BODY" ]
+  run cat "$MOCK_MAIL_BODY"
+  [[ "$output" =~ "<table" ]]
+  [[ "$output" =~ "Temp (C)" ]]
+  [[ "$output" =~ "ZVT1A9B20012" ]]
+  [[ "$output" =~ "average" ]]
+  [[ "$output" =~ "Probability that at least one disk is going to fail" ]]
+  [[ ! "$output" =~ "disk warning" ]]
+}
+
+@test "send_mail: renders SnapRAID Status scrub histogram as horizontal bars" {
+  EMAIL_ADDRESS="admin@example.com"
+
+  run send_mail <<'EOF'
+### SnapRAID Status
+```
+SnapRAID status report:
+
+100%|                                                      *
+    |                                                      *
+ 50%|                                        *             *
+    |                        *               *             *
+  0%|________*_______*_______*_______*_______*_______*_____*__
+    14      12      10       8       6       4       2     0  days ago
+
+The oldest block was scrubbed 14 days ago, the median 6, the newest 0.
+No sync is in progress.
+12% of the array is not scrubbed.
+```
+EOF
+
+  [ "$status" -eq 0 ]
+  [ -f "$MOCK_MAIL_BODY" ]
+  run cat "$MOCK_MAIL_BODY"
+  [[ "$output" =~ "0 days ago" ]]
+  [[ "$output" =~ "14 days ago" ]]
+  [[ "$output" =~ "width:100%" ]]
+  [[ "$output" =~ "12% of the array is not scrubbed." ]]
+}
+
+@test "send_mail: falls back to scrollable pre for non-standard smart or status output" {
+  EMAIL_ADDRESS="admin@example.com"
+
+  run send_mail <<'EOF'
+### SnapRAID Smart
+```
+SMART not supported on this controller.
+```
+### SnapRAID Status
+```
+No sync is in progress.
+```
+EOF
+
+  [ "$status" -eq 0 ]
+  [ -f "$MOCK_MAIL_BODY" ]
+  run cat "$MOCK_MAIL_BODY"
+  [[ "$output" =~ "overflow-x:auto" ]]
+  [[ "$output" =~ "white-space:pre" ]]
+  [[ "$output" =~ "SMART not supported on this controller." ]]
+  [[ "$output" =~ "No sync is in progress." ]]
+}
+
+@test "send_mail: renders SCRUB wait time chart as horizontal bars" {
+  EMAIL_ADDRESS="admin@example.com"
+
+  run send_mail <<'EOF'
+SCRUB Previous Blocks [Sun Dec 20 13:33:55 CET 2026]
+```
+Self test...
+Scrubbing...
+    DATA  2% | *
+  parity 80% | ***************************************
+    raid  9% | ******
+    hash  5% | ***
+   sched  1% |
+    misc  0% |
+             |________________________________________
+                        wait time (total, less is better)
+SCRUB - Everything OK
+```
+EOF
+
+  [ "$status" -eq 0 ]
+  [ -f "$MOCK_MAIL_BODY" ]
+  run cat "$MOCK_MAIL_BODY"
+  [[ "$output" =~ "parity" ]]
+  [[ "$output" =~ "width:80%" ]]
+  [[ "$output" =~ "wait time (total, less is better)" ]]
+  [[ "$output" =~ "SCRUB - Everything OK" ]]
+}
