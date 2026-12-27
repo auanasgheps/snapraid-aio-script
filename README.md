@@ -21,6 +21,126 @@ Contributions are welcome!
 - **Custom hooks & disk spindown:** Run custom pre/post shell commands and optionally spin down disks via `hd-idle`.
 - **CLI overrides & dry-run:** Supports `--dry-run`, `--force-sync`, `--force-zero`, `--bypass-sync-error`, and `--config <path>`.
 
+<details>
+<summary><strong>Example email report</strong></summary>
+
+```markdown
+[COMPLETED] DIFF + SYNC + SCRUB Jobs (SnapRAID on omv-test)
+
+SnapRAID Script Job started [Sun Jan 4 12:58:25 CET 2026]
+Running SnapRAID version 12.3
+SnapRAID AIO Script version 3.4
+Using configuration file: /usr/sbin/snapraid/script-config.conf
+Preprocessing
+
+Apprise service notification is enabled.
+SnapRAID is not running, proceeding.
+SnapRAID output retention is enabled. Detailed logs will be kept in /root for 3 days.
+Proceeding with the omv-snapraid-.conf file: /etc/snapraid/omv-snapraid-0859ab15-e1d1-4574-9f5d-cf65f63c962d.conf
+Checking if all parity and content files are present.
+All parity files found.
+All content files found.
+Previous sync completed successfully, proceeding.
+Processing
+SnapRAID TOUCH [Sun Jan 4 12:58:25 CET 2026]
+
+Checking for zero sub-second files.
+No zero sub-second timestamp files found.
+TOUCH finished [Sun Jan 4 12:58:25 CET 2026]
+SnapRAID DIFF [Sun Jan 4 12:58:25 CET 2026]
+
+DIFF finished [Sun Jan 4 12:58:25 CET 2026]
+SUMMARY: Equal [2641] - Added [1] - Deleted [1] - Moved [0] - Copied [0] - Updated [0]
+There are deleted files. The number of deleted files (1) is below the threshold of (2).
+There are no updated files, that's fine.
+SYNC is authorized. [Sun Jan 4 12:58:25 CET 2026]
+SnapRAID SYNC [Sun Jan 4 12:58:25 CET 2026]
+
+Self test...
+Loading state from /srv/dev-disk-by-uuid-1b5e3b98-4dd5-4690-9f40-a9570d4b379f/snapraid.content...
+Scanning...
+Scanned DATA in 0 seconds
+Using 1 MiB of memory for the file-system.
+Initializing...
+Hashing...
+SYNC - Everything OK
+Resizing...
+Saving state to /srv/dev-disk-by-uuid-1b5e3b98-4dd5-4690-9f40-a9570d4b379f/snapraid.content...
+Saving state to /srv/dev-disk-by-uuid-3b2a06c9-5f46-4648-9d45-135e393c6efe/snapraid.content...
+Verifying...
+Verified /srv/dev-disk-by-uuid-1b5e3b98-4dd5-4690-9f40-a9570d4b379f/snapraid.content in 0 seconds
+Verified /srv/dev-disk-by-uuid-3b2a06c9-5f46-4648-9d45-135e393c6efe/snapraid.content in 0 seconds
+Using 32 MiB of memory for 64 cached blocks.
+Selecting...
+Syncing...
+   DATA 47% | *****************************
+ parity  0% |
+   raid  1% |
+   hash  3% | **
+  sched 45% | ***************************
+   misc  2% | *
+            |______________________________________________________________
+                           wait time (total, less is better)
+SYNC - Everything OK
+Saving state to /srv/dev-disk-by-uuid-1b5e3b98-4dd5-4690-9f40-a9570d4b379f/snapraid.content...
+Saving state to /srv/dev-disk-by-uuid-3b2a06c9-5f46-4648-9d45-135e393c6efe/snapraid.content...
+Verifying...
+Verified /srv/dev-disk-by-uuid-1b5e3b98-4dd5-4690-9f40-a9570d4b379f/snapraid.content in 0 seconds
+Verified /srv/dev-disk-by-uuid-3b2a06c9-5f46-4648-9d45-135e393c6efe/snapraid.content in 0 seconds
+
+
+SYNC finished [Sun Jan 4 12:58:27 CET 2026]
+
+SnapRAID SCRUB [Sun Jan 4 12:58:27 CET 2026]
+
+SCRUB Previous Blocks [Sun Jan 4 12:58:27 CET 2026]
+
+Self test...
+Loading state from /srv/dev-disk-by-uuid-1b5e3b98-4dd5-4690-9f40-a9570d4b379f/snapraid.content...
+Using 1 MiB of memory for the file-system.
+Initializing...
+Using 48 MiB of memory for 64 cached blocks.
+Selecting...
+Scrubbing...
+   DATA 82% | **************************************************
+ parity  1% | *
+   raid 10% | ******
+   hash  4% | **
+  sched  0% |
+   misc  0% |
+            |______________________________________________________________
+                           wait time (total, less is better)
+SCRUB - Everything OK
+Saving state to /srv/dev-disk-by-uuid-1b5e3b98-4dd5-4690-9f40-a9570d4b379f/snapraid.content...
+Saving state to /srv/dev-disk-by-uuid-3b2a06c9-5f46-4648-9d45-135e393c6efe/snapraid.content...
+Verifying...
+Verified /srv/dev-disk-by-uuid-1b5e3b98-4dd5-4690-9f40-a9570d4b379f/snapraid.content in 0 seconds
+Verified /srv/dev-disk-by-uuid-3b2a06c9-5f46-4648-9d45-135e393c6efe/snapraid.content in 0 seconds
+
+
+SCRUB finished [Sun Jan 4 12:58:28 CET 2026]
+
+Postprocessing
+SnapRAID Smart
+
+SnapRAID SMART report:
+   Temp  Power   Error   FP Size
+      C OnDays   Count        TB  Serial  Device    Disk
+      0      -       -  SSD  0.0  -  /dev/sdb  DATA
+      0      -       -  SSD  0.0  -  /dev/sdc  parity
+      -      -       -  n/a    -  -  /dev/sr0  -
+      0      -       -  SSD  0.0  -  /dev/sda  -
+The FP column is the estimated probability (in percentage) that the disk
+is going to fail in the next year.
+Probability that at least one disk is going to fail in the next year is 0%.
+
+All jobs ended. [Sun Jan 4 12:58:28 CET 2026]
+
+Total time elapsed for SnapRAID: 0hrs 0min 3sec
+```
+
+</details>
+
 ---
 
 ## Documentation

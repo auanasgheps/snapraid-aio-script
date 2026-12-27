@@ -11,22 +11,16 @@ This page explains how the script executes, lists all supported command-line arg
 The script runs a structured pipeline on every invocation:
 
 ```mermaid
-flowchart TD
-    A["Preprocessing: config, dependencies, parity/content files, prior sync check"] --> B{"--dry-run?"}
-    B -- Yes --> C["Run snapraid diff & evaluate thresholds, then exit"]
-    B -- No --> D["Optional: Pause/Stop Docker & run Before Hook"]
-    D --> E["Run snapraid touch & snapraid diff"]
-    E --> F{"Parity out of sync?"}
-    F -- No --> I{"Scrub due?"}
-    F -- Yes --> G{"Thresholds exceeded?"}
-    G -- "No (or forced / ADD_DEL ratio met / warn limit reached)" --> H["Run snapraid sync"]
-    G -- Yes --> J["Skip sync & scrub; report WARNING"]
-    H --> I
-    I -- Yes --> K["Run snapraid scrub"]
-    I -- No --> L["Postprocessing"]
-    K --> L
-    L --> M["SMART log, array status, restore Docker, After Hook, Spindown"]
-    M --> N["Send email & 3rd-party notifications"]
+flowchart LR
+    A["Preprocess"] --> B["Touch & Diff"]
+    B --> C{"Sync needed?"}
+    C -- Yes --> D{"Thresholds OK?"}
+    D -- Yes --> E["Sync"]
+    D -- No --> W["Warn & Skip"]
+    C -- No --> F["Scrub (if due)"]
+    E --> F
+    F --> H["Postprocess & Notify"]
+    W --> H
 ```
 
 ### Step-by-Step Summary
