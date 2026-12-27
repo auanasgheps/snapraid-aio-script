@@ -199,7 +199,7 @@ EOF
   [ -f "$MOCK_SNAPRAID_LOG" ]
   run grep -- "--force-zero -q sync" "$MOCK_SNAPRAID_LOG"
   [ "$status" -eq 0 ]
-  run grep -- "-h" "$MOCK_SNAPRAID_LOG"
+  run grep -E '(^|[[:space:]])-h([[:space:]]|$)' "$MOCK_SNAPRAID_LOG"
   [ "$status" -ne 0 ]
 }
 

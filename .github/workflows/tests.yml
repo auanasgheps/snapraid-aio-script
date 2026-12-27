@@ -33,7 +33,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y bc kcov shellcheck
+          sudo apt-get update -qq && sudo apt-get install -y bc kcov python3-markdown shellcheck
           sudo npm install -g bats
 
       - name: ShellCheck
