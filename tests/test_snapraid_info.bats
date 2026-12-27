@@ -30,7 +30,7 @@ teardown() {
   local fixture
   fixture="$(realpath "$(dirname "$BATS_TEST_FILENAME")")/fixtures/smart_report.txt"
 
-  show_snapraid_info "cat $fixture" "SnapRAID SMART Report"
+  show_snapraid_info "SnapRAID SMART Report" cat "$fixture"
 
   [[ "$INFO_MESSAGE" =~ "SnapRAID SMART Report - \`\`\`" ]]
   [[ "$INFO_MESSAGE" =~ "DATA" ]]
@@ -38,11 +38,22 @@ teardown() {
   [[ "$INFO_MESSAGE_DISCORD" =~ "DATA" ]]
 }
 
+@test "show_snapraid_info: preserves spaces in file path arguments" {
+  local spaced_dir="$BATS_TEST_TMPDIR/dir with spaces"
+  mkdir -p "$spaced_dir"
+  echo "SMART OK SPACED" >"$spaced_dir/smart file.txt"
+
+  show_snapraid_info "SMART Spaced" cat "$spaced_dir/smart file.txt"
+
+  [[ "$INFO_MESSAGE" =~ "SMART OK SPACED" ]]
+  [[ "$INFO_MESSAGE_DISCORD" =~ "SMART OK SPACED" ]]
+}
+
 @test "notify_snapraid_info: sends telegram notification when TELEGRAM=1" {
   TELEGRAM=1
   TELEGRAM_TOKEN="bot123456"
   TELEGRAM_CHAT_ID="987654321"
-  INFO_MESSAGE="SMART Report: All drives healthy"
+  INFO_MESSAGE="SMART Report: All drives healthy & temp +35C"
 
   notify_snapraid_info
 
@@ -51,7 +62,7 @@ teardown() {
   [ "$status" -eq 0 ]
   run grep "chat_id=987654321" "$MOCK_CURL_LOG"
   [ "$status" -eq 0 ]
-  run grep "text=SMART Report: All drives healthy" "$MOCK_CURL_LOG"
+  run grep -- "--data-urlencode text=SMART Report: All drives healthy & temp +35C" "$MOCK_CURL_LOG"
   [ "$status" -eq 0 ]
 }
 
@@ -81,15 +92,29 @@ teardown() {
   [ "$status" -eq 0 ]
 }
 
+@test "notify_snapraid_info: sends discord warning when 1995-char output exceeds 2000 after code fence" {
+  DISCORD=1
+  DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/123/abc"
+  INFO_MESSAGE_DISCORD="$(printf 'x%.0s' {1..1995})"
+
+  notify_snapraid_info
+
+  [ -f "$MOCK_CURL_LOG" ]
+  run grep "exceeds Discord's 2000 character limit" "$MOCK_CURL_LOG"
+  [ "$status" -eq 0 ]
+}
+
 @test "notify_snapraid_info: sends apprise notification with service URL formatting" {
   APPRISE=1
-  APPRISE_URL=("tgram://bottoken/123" "discord://webhook_id/token")
+  APPRISE_URL=("tgram://bottoken/123" "tgram://bottoken/456?silent=yes" "discord://webhook_id/token")
   INFO_MESSAGE="SMART Report Info"
 
   notify_snapraid_info
 
   [ -f "$MOCK_APPRISE_LOG" ]
   run grep "tgram://bottoken/123?format=markdown" "$MOCK_APPRISE_LOG"
+  [ "$status" -eq 0 ]
+  run grep "tgram://bottoken/456?silent=yes&format=markdown" "$MOCK_APPRISE_LOG"
   [ "$status" -eq 0 ]
   run grep "discord://webhook_id/token" "$MOCK_APPRISE_LOG"
   [ "$status" -eq 0 ]

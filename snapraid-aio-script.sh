@@ -69,6 +69,17 @@ main() {
   # shellcheck source=/dev/null
   source "$CONFIG_FILE"
 
+  # Ensure TMP_OUTPUT is defined and truncated before any early fatal alerts
+  TMP_OUTPUT="${TMP_OUTPUT:-/tmp/snapRAID.out}"
+  true >"$TMP_OUTPUT"
+
+  # Validate EMAIL_ADDRESS if set
+  if [ -n "${EMAIL_ADDRESS:-}" ] && ! is_valid_email "$EMAIL_ADDRESS"; then
+    echo "WARNING: EMAIL_ADDRESS is set but invalid: '$EMAIL_ADDRESS'. Email notifications will be disabled."
+    mklog "WARN: EMAIL_ADDRESS is set but invalid. Disabling email notifications."
+    EMAIL_ADDRESS=""
+  fi
+
   # check if the config file has the correct version
   if [ "$CONFIG_VERSION" != "$SNAPSCRIPTVERSION" ]; then
     echo "Please update your config file to the latest version. The current file is not compatible with this script!"
@@ -77,13 +88,6 @@ main() {
     NOTIFY_OUTPUT="$SUBJECT"
     notify_warning "fatal"
     exit 1
-  fi
-
-  # Validate EMAIL_ADDRESS if set
-  if [ -n "${EMAIL_ADDRESS:-}" ] && ! is_valid_email "$EMAIL_ADDRESS"; then
-    echo "WARNING: EMAIL_ADDRESS is set but invalid: '$EMAIL_ADDRESS'. Email notifications will be disabled."
-    mklog "WARN: EMAIL_ADDRESS is set but invalid. Disabling email notifications."
-    EMAIL_ADDRESS=""
   fi
 
   # check if sync has been forced by a command argument
@@ -95,9 +99,6 @@ main() {
   if [ "$FORCE_ZERO_CLI" = true ]; then
     FORCE_ZERO=1
   fi
-
-  # create tmp file for output
-  true >"$TMP_OUTPUT"
 
   # Redirect all output to file and screen. Starts a tee process
   output_to_file_screen
@@ -146,9 +147,10 @@ main() {
       fi
       if [ "$TELEGRAM" -eq 1 ]; then
         echo "Telegram notification is enabled."
+        TELEGRAM_PAYLOAD=$(jq -cn --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "SnapRAID Script Job started" '{chat_id: $chat_id, text: $text}')
         curl -fsS -m 5 --retry 3 -o /dev/null -X POST \
           -H 'Content-Type: application/json' \
-          -d '{"chat_id": "'$TELEGRAM_CHAT_ID'", "text": "SnapRAID Script Job started"}' \
+          -d "$TELEGRAM_PAYLOAD" \
           https://api.telegram.org/bot"$TELEGRAM_TOKEN"/sendMessage
       fi
       if [ "$DISCORD" -eq 1 ]; then
@@ -201,7 +203,7 @@ main() {
   fi
 
   # check for script updates
-  if [ "$CHECK_UPDATES" -eq 1 ]; then
+  if [ "$CHECK_UPDATES" -eq 1 ] && ! is_dry_run; then
     remote_version=$(curl -fsS -m 5 --retry 3 https://raw.githubusercontent.com/auanasgheps/snapraid-aio-script/master/version)
     if [[ "$(printf '%s\n' "$remote_version" "$SNAPSCRIPTVERSION" | sort -V | tail -n 1)" == "$remote_version" ]] && [[ "$remote_version" != "$SNAPSCRIPTVERSION" ]]; then
       update_message="A newer version ($remote_version) is available! You can find more information by visiting https://github.com/auanasgheps/snapraid-aio-script/releases"
@@ -402,7 +404,7 @@ main() {
       # NO, delete threshold has not been breached OR we forced a sync, but we
       # have one last test - let's make sure if sync ran, it completed
       # successfully (by checking for the marker text in the output).
-      if [ "$DO_SYNC" -eq 1 ] && ! grep -qw "$SYNC_MARKER" "$TMP_OUTPUT"; then
+      if [ "$DO_SYNC" -eq 1 ] && ! grep -qE "^${SYNC_MARKER} (Everything OK|Nothing to do)$" "$TMP_OUTPUT"; then
         # Sync ran but did not complete successfully so lets not run scrub to
         # be safe
         echo "**WARNING!** - Check output of SYNC job. Could not detect marker."
@@ -426,7 +428,7 @@ main() {
 
   # Show SnapRAID SMART info and send notification
   if [ "$SMART_LOG" -eq 1 ]; then
-    show_snapraid_info "$SNAPRAID_BIN -c $SNAPRAID_CONF smart" "### SnapRAID Smart"
+    show_snapraid_info "### SnapRAID Smart" "$SNAPRAID_BIN" -c "$SNAPRAID_CONF" smart
     if [ "$SMART_LOG_NOTIFY" -eq 1 ]; then
       notify_snapraid_info
     fi
@@ -434,7 +436,7 @@ main() {
 
   # Show SnapRAID Status information and send notification
   if [ "$SNAP_STATUS" -eq 1 ]; then
-    show_snapraid_info "$SNAPRAID_BIN -c $SNAPRAID_CONF status" "### SnapRAID Status"
+    show_snapraid_info "### SnapRAID Status" "$SNAPRAID_BIN" -c "$SNAPRAID_CONF" status
     if [ "$SNAP_STATUS_NOTIFY" -eq 1 ]; then
       notify_snapraid_info
     fi
@@ -449,16 +451,19 @@ main() {
   # Spin down disks (Method hd-idle - spins down all rotational devices)
   # NOTE: Uses hd-idle rewrite
   if [ "$SPINDOWN" -eq 1 ]; then
-    if command_exists smartctl; then
-      for DRIVE in $(lsblk -d -o name | tail -n +2); do
-        if [[ $(smartctl -a /dev/"$DRIVE" | grep 'Rotation Rate' | grep rpm) ]]; then
+    if ! command_exists smartctl; then
+      echo "WARNING: SPINDOWN is enabled but 'smartctl' is not installed. Skipping spindown."
+      mklog "WARN: SPINDOWN enabled but smartctl not found. Skipping."
+    elif ! command_exists hd-idle; then
+      echo "WARNING: SPINDOWN is enabled but 'hd-idle' is not installed. Skipping spindown."
+      mklog "WARN: SPINDOWN enabled but hd-idle not found. Skipping."
+    else
+      for DRIVE in $(lsblk -d -n -o name); do
+        if smartctl -i /dev/"$DRIVE" 2>/dev/null | grep -q 'Rotation Rate.*rpm'; then
           echo "spinning down /dev/$DRIVE"
           hd-idle -t /dev/"$DRIVE"
         fi
       done
-    else
-      echo "WARNING: SPINDOWN is enabled but 'smartctl' is not installed. Skipping spindown."
-      mklog "WARN: SPINDOWN enabled but smartctl not found. Skipping."
     fi
   fi
 
@@ -486,10 +491,19 @@ main() {
   echo "----------------------------------------"
   echo "## Total time elapsed for SnapRAID: $ELAPSED"
   mklog "INFO: Total time elapsed for SnapRAID: $ELAPSED"
+  # Prepend subject header safely when sending email/hook or retaining logs
+  if [ -n "$EMAIL_ADDRESS" ] || [ -x "$HOOK_NOTIFICATION" ] || [ "$APPRISE_EMAIL" -eq 1 ] || [ "$RETENTION_DAYS" -gt 0 ]; then
+    close_output_and_wait
+    local tmp_header_file="${TMP_OUTPUT}.header.$$"
+    {
+      printf '##%s \n' "$SUBJECT"
+      cat "$TMP_OUTPUT"
+    } >"$tmp_header_file" && mv -f "$tmp_header_file" "$TMP_OUTPUT" || rm -f "$tmp_header_file"
+    output_to_file_screen
+  fi
+
   # if email or hook service are enabled, will be sent now
-  if [ "$EMAIL_ADDRESS" ] || [ -x "$HOOK_NOTIFICATION" ] || [ "$APPRISE_EMAIL" -eq 1 ] || [ "$HEALTHCHECKS" -eq 1 ] || [ "$TELEGRAM" -eq 1 ] || [ "$DISCORD" -eq 1 ]; then
-    # Add a topline to email body and send a long mail
-    sed_me "1s:^:##$SUBJECT \n:" "${TMP_OUTPUT}"
+  if [ -n "$EMAIL_ADDRESS" ] || [ -x "$HOOK_NOTIFICATION" ] || [ "$APPRISE_EMAIL" -eq 1 ]; then
     # send long mail if verbosity is set to 1
     if [ "$VERBOSITY" -eq 1 ]; then
       send_mail <"$TMP_OUTPUT"
@@ -501,7 +515,8 @@ main() {
 
   # Save and rotate logs if enabled
   if [ "$RETENTION_DAYS" -gt 0 ]; then
-    find "$SNAPRAID_LOG_DIR"/SnapRAID-* -mtime +"$RETENTION_DAYS" -delete # delete old logs
+    mkdir -p "$SNAPRAID_LOG_DIR"
+    find "$SNAPRAID_LOG_DIR" -maxdepth 1 -name 'SnapRAID-*' -mtime +"$RETENTION_DAYS" -delete # delete old logs
     cp "$TMP_OUTPUT" "$SNAPRAID_LOG_DIR"/SnapRAID-"$(date +"%Y_%m_%d-%H%M")".txt
   fi
 
@@ -516,6 +531,15 @@ main() {
 sanity_check() {
   echo "Checking if all parity and content files are present..."
   mklog "INFO: Checking if all parity and content files are present..."
+  if [ ${#PARITY_FILES[@]} -eq 0 ]; then
+    echo "[$(date)] ERROR - No parity files found in SnapRAID configuration!"
+    echo "ERROR - No parity files found in SnapRAID configuration!" >>"$TMP_OUTPUT"
+    mklog "WARN: No parity files found in SnapRAID configuration!"
+    SUBJECT="[WARNING] - No parity files configured! $EMAIL_SUBJECT_PREFIX"
+    NOTIFY_OUTPUT="$SUBJECT"
+    notify_warning "fatal"
+    exit 1
+  fi
   for i in "${PARITY_FILES[@]}"; do
     if [ ! -e "$i" ]; then
       echo "[$(date)] ERROR - Parity file ($i) not found!"
@@ -534,6 +558,15 @@ sanity_check() {
   echo "All parity files found."
   mklog "INFO: All parity files found."
 
+  if [ ${#CONTENT_FILES[@]} -eq 0 ]; then
+    echo "[$(date)] ERROR - No content files found in SnapRAID configuration!"
+    echo "ERROR - No content files found in SnapRAID configuration!" >>"$TMP_OUTPUT"
+    mklog "WARN: No content files found in SnapRAID configuration!"
+    SUBJECT="[WARNING] - No content files configured! $EMAIL_SUBJECT_PREFIX"
+    NOTIFY_OUTPUT="$SUBJECT"
+    notify_warning "fatal"
+    exit 1
+  fi
   for i in "${CONTENT_FILES[@]}"; do
     if [ ! -e "$i" ]; then
       echo "[$(date)] ERROR - Content file ($i) not found!"
@@ -554,19 +587,19 @@ sanity_check() {
 }
 
 get_counts() {
-  EQ_COUNT=$(grep -wE '^ *[0-9]+ equal' "$TMP_OUTPUT" | sed 's/^ *//g' | cut -d ' ' -f1)
+  EQ_COUNT=$(LC_ALL=C grep -a -wE '^ *[0-9]+ equal' "$TMP_OUTPUT" | tail -n 1 | sed 's/^ *//g' | cut -d ' ' -f1)
   if [ ${#IGNORE_PATTERN[@]} -gt 0 ]; then
     ADD_COUNT=$(count_actions_with_ignore add)
     UPDATE_COUNT=$(count_actions_with_ignore update)
     DEL_COUNT=$(count_actions_with_ignore remove)
     MOVE_COUNT=$(count_actions_with_ignore move)
   else
-    ADD_COUNT=$(grep -c -P '^add .+$' "$TMP_OUTPUT")
-    UPDATE_COUNT=$(grep -c -P '^update .+$' "$TMP_OUTPUT")
-    DEL_COUNT=$(grep -c -P '^remove .+$' "$TMP_OUTPUT")
-    MOVE_COUNT=$(grep -c -P '^move .+$' "$TMP_OUTPUT")
+    ADD_COUNT=$(LC_ALL=C grep -a -c -E '^add .+$' "$TMP_OUTPUT")
+    UPDATE_COUNT=$(LC_ALL=C grep -a -c -E '^update .+$' "$TMP_OUTPUT")
+    DEL_COUNT=$(LC_ALL=C grep -a -c -E '^remove .+$' "$TMP_OUTPUT")
+    MOVE_COUNT=$(LC_ALL=C grep -a -c -E '^move .+$' "$TMP_OUTPUT")
   fi
-  COPY_COUNT=$(grep -wE '^ *[0-9]+ copied' "$TMP_OUTPUT" | sed 's/^ *//g' | cut -d ' ' -f1)
+  COPY_COUNT=$(LC_ALL=C grep -a -wE '^ *[0-9]+ copied' "$TMP_OUTPUT" | tail -n 1 | sed 's/^ *//g' | cut -d ' ' -f1)
   # REST_COUNT=$(grep -wE '^ *[0-9]+ restored' $TMP_OUTPUT | sed 's/^ *//g' | cut -d ' ' -f1)
 }
 
@@ -590,14 +623,10 @@ count_actions_with_ignore() {
 }
 
 sed_me() {
-  # Close the open output stream first, then perform sed and open a new tee
-  # process and redirect output. We close stream because of the calls to new
-  # wait function in between sed_me calls. If we do not do this we try to close
-  # Processes which are not parents of the shell.
-  # shellcheck disable=SC2261
-  exec >&"$OUT" 2>&"$ERROR"
+  # Close the open output stream and wait for tee to flush before sed -i
+  # replaces the file inode, then reopen output redirection.
+  close_output_and_wait
   sed -i "$1" "$2"
-
   output_to_file_screen
 }
 
@@ -853,10 +882,12 @@ service_array_setup() {
 pause_services() {
   echo "### $DOCKER_CMD1_LOG Containers [$(date)]"
   if [ "$DOCKER_LOCAL" -eq 1 ]; then
+    SERVICES_STOPPED=1
     echo "$DOCKER_CMD1_LOG Local Container(s)"
     docker $DOCKER_CMD1 $SERVICES
   fi
   if [ "$DOCKER_REMOTE" -eq 1 ]; then
+    SERVICES_STOPPED=1
     IFS=':, '
     for ((i = 0; i < "${#DOCKER_HOST_SERVICES[@]}"; i++)); do
       # delete previous array/list (this is crucial!)
@@ -909,22 +940,24 @@ clean_desc() {
 }
 
 final_cleanup() {
+  local exit_code=$?
+  trap - EXIT
   if [ "${MANAGE_SERVICES:-0}" -eq 1 ]; then
     resume_services
   fi
   clean_desc
-  exit
+  exit "$exit_code"
 }
 
 prepare_output() {
   # severe warning first
-  if [ -z "${JOBS_DONE##*"SYNC"*}" ] && ! grep -qw "$SYNC_MARKER" "$TMP_OUTPUT"; then
+  if [ -z "${JOBS_DONE##*"SYNC"*}" ] && ! grep -qE "^${SYNC_MARKER} (Everything OK|Nothing to do)$" "$TMP_OUTPUT"; then
     # Sync ran but did not complete successfully so lets warn the user
     SUBJECT="[SEVERE WARNING] SYNC job ran but did not complete successfully $EMAIL_SUBJECT_PREFIX"
     NOTIFY_OUTPUT="$SUBJECT
 This is a severe warning, check your logs immediately."
     notify_warning
-  elif [ -z "${JOBS_DONE##*"SCRUB"*}" ] && ! grep -qw "$SCRUB_MARKER" "$TMP_OUTPUT"; then
+  elif [ -z "${JOBS_DONE##*"SCRUB"*}" ] && ! grep -qE "^${SCRUB_MARKER} (Everything OK|Nothing to do)$" "$TMP_OUTPUT"; then
     # Scrub ran but did not complete successfully so lets warn the user
     SUBJECT="[SEVERE WARNING] SCRUB job ran but did not complete successfully $EMAIL_SUBJECT_PREFIX"
     NOTIFY_OUTPUT="$SUBJECT
@@ -935,42 +968,42 @@ SUMMARY: Equal [$EQ_COUNT] - Added [$ADD_COUNT] - Deleted [$DEL_COUNT] - Moved [
 
     # minor warnings, less critical
   elif [ "$CHK_FAIL" -eq 1 ]; then
-    if [ "$DEL_COUNT" -ge "$DEL_THRESHOLD" ] && [ "$DO_SYNC" -eq 0 ]; then
+    if [ "$DEL_COUNT" -gt 0 ] && [ "$DEL_COUNT" -ge "$DEL_THRESHOLD" ] && [ "$DO_SYNC" -eq 0 ]; then
       if [ "$(echo "$ADD_DEL_THRESHOLD == 0" | bc -l)" -eq 1 ]; then
         MSG="Deleted files ($DEL_COUNT) / ($DEL_THRESHOLD) violation"
-      elif [ "$(echo "$ADD_DEL_RATIO < $ADD_DEL_THRESHOLD" | bc -l)" -eq 1 ]; then
+      elif [ -n "${ADD_DEL_RATIO:-}" ] && [ "$(echo "$ADD_DEL_RATIO < $ADD_DEL_THRESHOLD" | bc -l)" -eq 1 ]; then
         MSG="Multiple violations - Deleted files ($DEL_COUNT) / ($DEL_THRESHOLD) and add/delete ratio ($ADD_DEL_RATIO) / ($ADD_DEL_THRESHOLD)"
       fi
     fi
 
-    if [ "$DEL_COUNT" -ge "$DEL_THRESHOLD" ] && [ "$DO_SYNC" -eq 1 ]; then
+    if [ "$DEL_COUNT" -gt 0 ] && [ "$DEL_COUNT" -ge "$DEL_THRESHOLD" ] && [ "$DO_SYNC" -eq 1 ]; then
       if [ "$(echo "$ADD_DEL_THRESHOLD == 0" | bc -l)" -eq 1 ]; then
         MSG="Forced sync with deleted files ($DEL_COUNT) / ($DEL_THRESHOLD) violation"
-      elif [ "$(echo "$ADD_DEL_RATIO < $ADD_DEL_THRESHOLD" | bc -l)" -eq 1 ]; then
+      elif [ -n "${ADD_DEL_RATIO:-}" ] && [ "$(echo "$ADD_DEL_RATIO < $ADD_DEL_THRESHOLD" | bc -l)" -eq 1 ]; then
         MSG="Sync forced with multiple violations - Deleted files ($DEL_COUNT) / ($DEL_THRESHOLD) and add/delete ratio ($ADD_DEL_RATIO) / ($ADD_DEL_THRESHOLD)"
       fi
     fi
 
-    if [ "$UPDATE_COUNT" -ge "$UP_THRESHOLD" ] && [ "$DO_SYNC" -eq 0 ]; then
+    if [ "$UPDATE_COUNT" -gt 0 ] && [ "$UPDATE_COUNT" -ge "$UP_THRESHOLD" ] && [ "$DO_SYNC" -eq 0 ]; then
       MSG="Changed files ($UPDATE_COUNT) / ($UP_THRESHOLD) violation"
     fi
 
-    if [ "$UPDATE_COUNT" -ge "$UP_THRESHOLD" ] && [ "$DO_SYNC" -eq 1 ]; then
+    if [ "$UPDATE_COUNT" -gt 0 ] && [ "$UPDATE_COUNT" -ge "$UP_THRESHOLD" ] && [ "$DO_SYNC" -eq 1 ]; then
       MSG="Forced sync with changed files ($UPDATE_COUNT) / ($UP_THRESHOLD) violation"
     fi
 
-    if [ "$DEL_COUNT" -ge "$DEL_THRESHOLD" ] && [ "$UPDATE_COUNT" -ge "$UP_THRESHOLD" ] && [ "$DO_SYNC" -eq 0 ]; then
+    if [ "$DEL_COUNT" -gt 0 ] && [ "$DEL_COUNT" -ge "$DEL_THRESHOLD" ] && [ "$UPDATE_COUNT" -gt 0 ] && [ "$UPDATE_COUNT" -ge "$UP_THRESHOLD" ] && [ "$DO_SYNC" -eq 0 ]; then
       if [ "$(echo "$ADD_DEL_THRESHOLD == 0" | bc -l)" -eq 1 ]; then
         MSG="Multiple violations - Deleted files ($DEL_COUNT) / ($DEL_THRESHOLD) and changed files ($UPDATE_COUNT) / ($UP_THRESHOLD)"
-      elif [ "$(echo "$ADD_DEL_RATIO < $ADD_DEL_THRESHOLD" | bc -l)" -eq 1 ]; then
+      elif [ -n "${ADD_DEL_RATIO:-}" ] && [ "$(echo "$ADD_DEL_RATIO < $ADD_DEL_THRESHOLD" | bc -l)" -eq 1 ]; then
         MSG="Multiple violations - Deleted files ($DEL_COUNT) / ($DEL_THRESHOLD), add/delete ratio ($ADD_DEL_RATIO) / ($ADD_DEL_THRESHOLD), and changed files ($UPDATE_COUNT) / ($UP_THRESHOLD)"
       fi
     fi
 
-    if [ "$DEL_COUNT" -ge "$DEL_THRESHOLD" ] && [ "$UPDATE_COUNT" -ge "$UP_THRESHOLD" ] && [ "$DO_SYNC" -eq 1 ]; then
+    if [ "$DEL_COUNT" -gt 0 ] && [ "$DEL_COUNT" -ge "$DEL_THRESHOLD" ] && [ "$UPDATE_COUNT" -gt 0 ] && [ "$UPDATE_COUNT" -ge "$UP_THRESHOLD" ] && [ "$DO_SYNC" -eq 1 ]; then
       if [ "$(echo "$ADD_DEL_THRESHOLD == 0" | bc -l)" -eq 1 ]; then
         MSG="Sync forced with multiple violations - Deleted files ($DEL_COUNT) / ($DEL_THRESHOLD) and changed files ($UPDATE_COUNT) / ($UP_THRESHOLD)"
-      elif [ "$(echo "$ADD_DEL_RATIO < $ADD_DEL_THRESHOLD" | bc -l)" -eq 1 ]; then
+      elif [ -n "${ADD_DEL_RATIO:-}" ] && [ "$(echo "$ADD_DEL_RATIO < $ADD_DEL_THRESHOLD" | bc -l)" -eq 1 ]; then
         MSG="Sync forced with multiple violations - Deleted files ($DEL_COUNT) / ($DEL_THRESHOLD), add/delete ratio ($ADD_DEL_RATIO) / ($ADD_DEL_THRESHOLD), and changed files ($UPDATE_COUNT) / ($UP_THRESHOLD)"
       fi
     fi
@@ -993,9 +1026,11 @@ notify_success() {
     curl -fsS -m 5 --retry 3 -o /dev/null "$HEALTHCHECKS_URL$HEALTHCHECKS_ID"/0 --data-raw "$NOTIFY_OUTPUT"
   fi
   if [ "$TELEGRAM" -eq 1 ]; then
+    local telegram_payload
+    telegram_payload=$(jq -cn --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "$NOTIFY_OUTPUT" '{chat_id: $chat_id, text: $text}')
     curl -fsS -m 5 --retry 3 -o /dev/null -X POST \
       -H 'Content-Type: application/json' \
-      -d '{"chat_id": "'"$TELEGRAM_CHAT_ID"'", "text": "'"$NOTIFY_OUTPUT"'"}' \
+      -d "$telegram_payload" \
       https://api.telegram.org/bot"$TELEGRAM_TOKEN"/sendMessage
   fi
   if [ "$DISCORD" -eq 1 ]; then
@@ -1037,9 +1072,11 @@ notify_warning() {
   fi
 
   if [ "$TELEGRAM" -eq 1 ]; then
+    local telegram_payload
+    telegram_payload=$(jq -cn --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "$NOTIFY_OUTPUT" '{chat_id: $chat_id, text: $text}')
     curl -fsS -m 5 --retry 3 -o /dev/null -X POST \
       -H 'Content-Type: application/json' \
-      -d '{"chat_id": "'"$TELEGRAM_CHAT_ID"'", "text": "'"$NOTIFY_OUTPUT"'"}' \
+      -d "$telegram_payload" \
       https://api.telegram.org/bot"$TELEGRAM_TOKEN"/sendMessage
   fi
 
@@ -1049,6 +1086,17 @@ notify_warning() {
       -H 'Content-Type: application/json' \
       -d '{"content": "'"$DISCORD_SUBJECT"'"}' \
       "$DISCORD_WEBHOOK_URL"
+  fi
+
+  # Fast-path Apprise discovery if notify_warning is called before init
+  if { [ "$APPRISE" -eq 1 ] || [ "$APPRISE_EMAIL" -eq 1 ]; } && [ -z "${APPRISE_BIN:-}" ]; then
+    if command_exists apprise; then
+      APPRISE_BIN="$(command -v apprise)"
+    elif [ -x "/usr/local/bin/apprise" ]; then
+      APPRISE_BIN="/usr/local/bin/apprise"
+    elif [ -x "/usr/bin/apprise" ]; then
+      APPRISE_BIN="/usr/bin/apprise"
+    fi
   fi
 
   if [ "$APPRISE" -eq 1 ]; then
@@ -1076,44 +1124,51 @@ notify_warning() {
   fi
 
   if { [ -n "$EMAIL_ADDRESS" ] || [ "$APPRISE_EMAIL" -eq 1 ] || [ -x "$HOOK_NOTIFICATION" ]; } && [ "$MODE" == "fatal" ]; then
-    trim_log <"$TMP_OUTPUT" | send_mail
+    if [ -s "${TMP_OUTPUT:-}" ]; then
+      trim_log <"$TMP_OUTPUT" | send_mail
+    else
+      printf '%s\n' "$NOTIFY_OUTPUT" | send_mail
+    fi
   fi
 
   mklog "WARN: $SUBJECT"
 }
 
 show_snapraid_info() {
-  # shellcheck disable=SC2155
-  local command_output=$($1)
-  echo "$2"
+  local title="$1"
+  shift
+  local command_output
+  command_output=$("$@")
+  echo "$title"
   echo "\`\`\`"
   echo "$command_output"
   close_output_and_wait
   output_to_file_screen
   echo "\`\`\`"
-  INFO_MESSAGE="$2 - \`\`\`$command_output\`\`\`"
-  INFO_MESSAGE_DISCORD="$2 - $command_output"
+  INFO_MESSAGE="$title - \`\`\`$command_output\`\`\`"
+  INFO_MESSAGE_DISCORD="$title - $command_output"
 }
 
 notify_snapraid_info() {
   if [ "$TELEGRAM" -eq 1 ]; then
     curl -fsS -m 5 --retry 3 -o /dev/null -X POST "https://api.telegram.org/bot$TELEGRAM_TOKEN/sendMessage" \
       -d chat_id="$TELEGRAM_CHAT_ID" \
-      -d text="$INFO_MESSAGE" \
+      --data-urlencode text="$INFO_MESSAGE" \
       -d parse_mode="markdown"
   fi
 
   if [ "$DISCORD" -eq 1 ]; then
-    if [ "${#INFO_MESSAGE_DISCORD}" -gt 2000 ]; then
+    if [ "${#INFO_MESSAGE_DISCORD}" -gt 1992 ]; then
       curl -fsS -m 5 --retry 3 -o /dev/null -X POST \
         -H 'Content-Type: application/json' \
         -d "{\"content\": \"⚠️ SnapRAID output exceeds Discord's 2000 character limit and was not posted. \"}" \
         "$DISCORD_WEBHOOK_URL"
     else
-      INFO_MESSAGE_ESCAPED=$(echo "$INFO_MESSAGE_DISCORD" | jq -Rs | cut -c 2- | rev | cut -c 2- | rev)
+      local discord_payload
+      discord_payload=$(jq -cn --arg content $'```\n'"${INFO_MESSAGE_DISCORD}"$'\n```' '{content: $content}')
       curl -fsS -m 5 --retry 3 -o /dev/null -X POST \
         -H 'Content-Type: application/json' \
-        -d "{\"content\": \"\`\`\`\n${INFO_MESSAGE_ESCAPED}\n\`\`\`\"}" \
+        -d "$discord_payload" \
         "$DISCORD_WEBHOOK_URL"
     fi
   fi
@@ -1139,7 +1194,11 @@ notify_snapraid_info() {
           "$APPRISE_BIN" -v -b "$APPRISE_BODY" $APPRISE_ATTACHMENT "$APPRISE_URL_U"
         else
           # For all other services, use markdown formatting
-          APPRISE_URL_FORMAT="${APPRISE_URL_U}?format=markdown"
+          if [[ "$APPRISE_URL_U" == *"?"* ]]; then
+            APPRISE_URL_FORMAT="${APPRISE_URL_U}&format=markdown"
+          else
+            APPRISE_URL_FORMAT="${APPRISE_URL_U}?format=markdown"
+          fi
           "$APPRISE_BIN" -v -b "$APPRISE_BODY" $APPRISE_ATTACHMENT "$APPRISE_URL_FORMAT"
         fi
       done
@@ -1508,9 +1567,23 @@ send_mail() {
 close_output_and_wait() {
   # shellcheck disable=SC2261
   exec >&"$OUT" 2>&"$ERROR"
-  CHILD_PID=$(pgrep -P $$)
-  if [ -n "$CHILD_PID" ]; then
-    wait "$CHILD_PID"
+  if [ "${OUT:-0}" -gt 2 ]; then
+    exec {OUT}>&-
+    OUT=1
+  fi
+  if [ "${ERROR:-0}" -gt 2 ]; then
+    exec {ERROR}>&-
+    ERROR=2
+  fi
+  if [ -n "${TEE_PID:-}" ]; then
+    wait "$TEE_PID" 2>/dev/null || true
+    TEE_PID=""
+  else
+    CHILD_PID=$(pgrep -P $$)
+    if [ -n "$CHILD_PID" ]; then
+      # shellcheck disable=SC2086
+      wait $CHILD_PID 2>/dev/null || true
+    fi
   fi
 }
 
@@ -1520,6 +1593,7 @@ output_to_file_screen() {
   exec {OUT}>&1 {ERROR}>&2
   # NOTE: Not preferred format but valid: exec &> >(tee -ia "${TMP_OUTPUT}" )
   exec > >(tee -a "${TMP_OUTPUT}") 2>&1
+  TEE_PID=$!
 }
 
 # Sends important messages to syslog

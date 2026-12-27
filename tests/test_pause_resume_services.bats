@@ -92,3 +92,16 @@ setup() {
   run grep "snapuser@nas1 docker unpause plex" "$MOCK_SSH_LOG"
   [ "$status" -eq 0 ]
 }
+
+@test "pause_services: sets SERVICES_STOPPED=1 before invoking docker so INT trap can recover" {
+  DOCKER_LOCAL=1
+  SERVICES="plex"
+  DOCKER_CMD1=pause
+  local seen_stopped=0
+  docker() {
+    seen_stopped="$SERVICES_STOPPED"
+  }
+  pause_services
+  [ "$seen_stopped" -eq 1 ]
+  [ "$SERVICES_STOPPED" -eq 1 ]
+}

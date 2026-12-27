@@ -155,3 +155,64 @@ setup() {
   [ "$NOTIFY_WARNING_CALLED" -eq 1 ]
   [[ "$SUBJECT" =~ "Sync forced with multiple violations - Deleted files (600) / (500) and changed files (700) / (500)" ]]
 }
+
+@test "prepare_output: filename containing SYNC - in diff does not mask failed SYNC" {
+  JOBS_DONE="DIFF + SYNC"
+  echo "add /mnt/disk1/SYNC - Photos/img.jpg" >>"$TMP_OUTPUT"
+  prepare_output
+  [ "$NOTIFY_WARNING_CALLED" -eq 1 ]
+  [ "$NOTIFY_SUCCESS_CALLED" -eq 0 ]
+  [[ "$SUBJECT" =~ \[SEVERE\ WARNING\]\ SYNC\ job\ ran\ but\ did\ not\ complete\ successfully ]]
+}
+
+@test "prepare_output: filename containing SCRUB - in diff does not mask failed SCRUB" {
+  JOBS_DONE="DIFF + SCRUB"
+  echo "add /mnt/disk1/SCRUB - Archive/notes.txt" >>"$TMP_OUTPUT"
+  prepare_output
+  [ "$NOTIFY_WARNING_CALLED" -eq 1 ]
+  [ "$NOTIFY_SUCCESS_CALLED" -eq 0 ]
+  [[ "$SUBJECT" =~ \[SEVERE\ WARNING\]\ SCRUB\ job\ ran\ but\ did\ not\ complete\ successfully ]]
+}
+
+@test "prepare_output: DEL_THRESHOLD=0 with DEL_COUNT=0 and updated violation reports only changed files" {
+  CHK_FAIL=1
+  DEL_COUNT=0
+  DEL_THRESHOLD=0
+  UPDATE_COUNT=600
+  UP_THRESHOLD=500
+  ADD_DEL_THRESHOLD=0
+  DO_SYNC=0
+  prepare_output
+  [ "$NOTIFY_WARNING_CALLED" -eq 1 ]
+  [[ "$SUBJECT" =~ "Changed files (600) / (500) violation" ]]
+  [[ ! "$SUBJECT" =~ "Deleted files" ]]
+}
+
+@test "prepare_output: DEL_THRESHOLD=0 with ADD_DEL_THRESHOLD>0 and unset ADD_DEL_RATIO does not fail bc" {
+  CHK_FAIL=1
+  DEL_COUNT=0
+  DEL_THRESHOLD=0
+  UPDATE_COUNT=600
+  UP_THRESHOLD=500
+  ADD_DEL_THRESHOLD=0.5
+  unset ADD_DEL_RATIO
+  DO_SYNC=0
+  prepare_output
+  [ "$NOTIFY_WARNING_CALLED" -eq 1 ]
+  [[ "$SUBJECT" =~ "Changed files (600) / (500) violation" ]]
+  [[ ! "$SUBJECT" =~ "Deleted files" ]]
+}
+
+@test "prepare_output: UP_THRESHOLD=0 with UPDATE_COUNT=0 and deleted violation reports only deleted files" {
+  CHK_FAIL=1
+  DEL_COUNT=600
+  DEL_THRESHOLD=500
+  UPDATE_COUNT=0
+  UP_THRESHOLD=0
+  ADD_DEL_THRESHOLD=0
+  DO_SYNC=0
+  prepare_output
+  [ "$NOTIFY_WARNING_CALLED" -eq 1 ]
+  [[ "$SUBJECT" =~ "Deleted files (600) / (500) violation" ]]
+  [[ ! "$SUBJECT" =~ "changed files" ]]
+}

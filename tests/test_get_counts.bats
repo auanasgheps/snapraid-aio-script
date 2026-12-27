@@ -32,3 +32,21 @@ FIXTURES_DIR="$BATS_TEST_DIRNAME/fixtures"
   # Only the .mkv survives; .tmp is ignored
   [ "$ADD_COUNT" -eq 1 ]
 }
+
+@test "get_counts: handles non-UTF-8 byte sequences in diff filenames" {
+  printf 'add /data/d1/caf\xe9.mkv\nadd /data/d1/normal.mkv\n   10 equal\n   0 copied\n' >"$TMP_OUTPUT"
+  IGNORE_PATTERN=()
+  get_counts || true
+  [ "$ADD_COUNT" -eq 2 ]
+  [ "$EQ_COUNT" -eq 10 ]
+  [ "$COPY_COUNT" -eq 0 ]
+}
+
+@test "get_counts: uses final summary line when earlier output matches equal or copied" {
+  printf '99 equal\n88 copied\nadd /data/d1/new.mkv\n   12 equal\n    3 copied\n' >"$TMP_OUTPUT"
+  IGNORE_PATTERN=()
+  get_counts || true
+  [ "$EQ_COUNT" -eq 12 ]
+  [ "$COPY_COUNT" -eq 3 ]
+  [ "$ADD_COUNT" -eq 1 ]
+}

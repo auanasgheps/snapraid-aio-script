@@ -118,3 +118,23 @@ setup() {
   run grep -q "missing_p5.parity" "$TMP_OUTPUT"
   [ "$status" -eq 0 ]
 }
+
+@test "sanity_check: empty PARITY_FILES exits 1 with error" {
+  touch "$BATS_TEST_TMPDIR/c1.content"
+  PARITY_FILES=()
+  CONTENT_FILES=("$BATS_TEST_TMPDIR/c1.content")
+
+  run sanity_check
+  [ "$status" -eq 1 ]
+  [[ "$output" =~ "No parity files found" ]]
+}
+
+@test "sanity_check: empty CONTENT_FILES exits 1 with error" {
+  touch "$BATS_TEST_TMPDIR/p1.parity"
+  PARITY_FILES=("$BATS_TEST_TMPDIR/p1.parity")
+  CONTENT_FILES=()
+
+  run sanity_check
+  [ "$status" -eq 1 ]
+  [[ "$output" =~ "No content files found" ]]
+}

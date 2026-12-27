@@ -566,3 +566,93 @@ EOF
   # SYNC_WARN_FILE must be preserved when sync fails
   [ -f "$SYNC_WARN_FILE" ]
 }
+
+@test "main: --dry-run skips CHECK_UPDATES network call and notifications" {
+  pgrep() { return 1; }
+  sed -i 's/^CHECK_UPDATES=.*/CHECK_UPDATES=1/' "$CONF_FILE"
+
+  run main --config "$CONF_FILE" --dry-run
+  [ "$status" -eq 0 ]
+  [ ! -s "$MOCK_CURL_LOG" ]
+}
+
+@test "main: CONFIG_VERSION mismatch truncates stale TMP_OUTPUT before notify_warning" {
+  echo "STALE LOG FROM PREVIOUS RUN" >"$TMP_OUTPUT"
+  sed -i 's/^CONFIG_VERSION=.*/CONFIG_VERSION="0.0"/' "$CONF_FILE"
+  local tmp_size_at_notify=-1
+  notify_warning() {
+    if [ -s "$TMP_OUTPUT" ]; then
+      tmp_size_at_notify=1
+    else
+      tmp_size_at_notify=0
+    fi
+    echo "TMP_EMPTY_CHECK:$tmp_size_at_notify"
+  }
+
+  run main --config "$CONF_FILE"
+  [ "$status" -eq 1 ]
+  [[ "$output" =~ "TMP_EMPTY_CHECK:0" ]]
+}
+
+@test "main: EMAIL_SUBJECT_PREFIX containing colon does not break subject header prepend" {
+  pgrep() { return 1; }
+  export MOCK_DIFF_SCENARIO="diff_clean"
+  echo 'EMAIL_ADDRESS="admin@example.com"' >>"$CONF_FILE"
+  echo 'EMAIL_SUBJECT_PREFIX="[NAS: Prod]"' >>"$CONF_FILE"
+  prepare_output() {
+    SUBJECT="[COMPLETED] DIFF Jobs $EMAIL_SUBJECT_PREFIX"
+  }
+
+  run main --config "$CONF_FILE"
+  [ "$status" -eq 0 ]
+  run head -n 1 "$TMP_OUTPUT"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "##[COMPLETED] DIFF Jobs [NAS: Prod]" ]]
+}
+
+@test "main: HEALTHCHECKS=1 without email or hook does not invoke send_mail" {
+  pgrep() { return 1; }
+  export MOCK_DIFF_SCENARIO="diff_clean"
+  sed -i 's/^HEALTHCHECKS=.*/HEALTHCHECKS=1/' "$CONF_FILE"
+  send_mail() {
+    echo "SEND_MAIL_CALLED"
+  }
+
+  run main --config "$CONF_FILE"
+  [ "$status" -eq 0 ]
+  [[ ! "$output" =~ "SEND_MAIL_CALLED" ]]
+}
+
+@test "main: RETENTION_DAYS > 0 creates missing log dir and succeeds on first run" {
+  pgrep() { return 1; }
+  export MOCK_DIFF_SCENARIO="diff_clean"
+  local new_log_dir="$BATS_TEST_TMPDIR/new_retention_logs"
+  sed -i 's/^RETENTION_DAYS=.*/RETENTION_DAYS=7/' "$CONF_FILE"
+  echo "SNAPRAID_LOG_DIR=\"$new_log_dir\"" >>"$CONF_FILE"
+
+  run main --config "$CONF_FILE"
+  [ "$status" -eq 0 ]
+  [[ ! "$output" =~ "No such file or directory" ]]
+  [ -d "$new_log_dir" ]
+  local saved_count
+  saved_count=$(find "$new_log_dir" -maxdepth 1 -name 'SnapRAID-*.txt' | wc -l)
+  [ "$saved_count" -eq 1 ]
+}
+
+@test "main: SPINDOWN=1 without hd-idle logs warning and skips spindown" {
+  pgrep() { return 1; }
+  export MOCK_DIFF_SCENARIO="diff_clean"
+  sed -i 's/^SPINDOWN=.*/SPINDOWN=1/' "$CONF_FILE"
+  command_exists() {
+    if [ "$1" = "smartctl" ]; then
+      return 0
+    elif [ "$1" = "hd-idle" ]; then
+      return 1
+    fi
+    command -v "$1" >/dev/null 2>&1
+  }
+
+  run main --config "$CONF_FILE"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "SPINDOWN is enabled but 'hd-idle' is not installed" ]]
+}

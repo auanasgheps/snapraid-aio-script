@@ -61,7 +61,27 @@ setup() {
   [ -f "$MOCK_CURL_LOG" ]
   run grep "https://api.telegram.org/bot123456:TOKEN/sendMessage" "$MOCK_CURL_LOG"
   [ "$status" -eq 0 ]
-  run grep '{"chat_id": "999999", "text": "Threshold warning"}' "$MOCK_CURL_LOG"
+  run grep '{"chat_id":"999999","text":"Threshold warning"}' "$MOCK_CURL_LOG"
+  [ "$status" -eq 0 ]
+}
+
+@test "notify_channels: telegram escapes multiline and quoted payloads as valid JSON" {
+  TELEGRAM=1
+  NOTIFY_OUTPUT=$'[COMPLETED] DIFF Jobs "NAS: Home"\nSUMMARY: Equal [10] - Added [1]'
+  local payload_file="$BATS_TEST_TMPDIR/tg_payload.json"
+  curl() {
+    while [[ $# -gt 0 ]]; do
+      if [ "$1" = "-d" ]; then
+        printf '%s' "$2" >"$payload_file"
+        shift 2
+      else
+        shift
+      fi
+    done
+  }
+  notify_success
+  [ -f "$payload_file" ]
+  run jq -e '.chat_id == "999999" and (.text | contains("\nSUMMARY:")) and (.text | contains("\"NAS: Home\""))' "$payload_file"
   [ "$status" -eq 0 ]
 }
 
