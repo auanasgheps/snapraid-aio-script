@@ -23,7 +23,7 @@ setup() {
 }
 
 teardown() {
-  rm -f "$MOCK_CURL_LOG" "$MOCK_APPRISE_LOG" /tmp/snapraid_info_msg.txt
+  rm -f "$MOCK_CURL_LOG" "$MOCK_APPRISE_LOG"
 }
 
 @test "show_snapraid_info: sets INFO_MESSAGE and INFO_MESSAGE_DISCORD using command output" {
@@ -128,10 +128,13 @@ teardown() {
   notify_snapraid_info
 
   [ -f "$MOCK_APPRISE_LOG" ]
-  run grep -- "-a /tmp/snapraid_info_msg.txt" "$MOCK_APPRISE_LOG"
+  run grep -E -- "-a /tmp/snapraid_info_msg\.[A-Za-z0-9]+\.txt" "$MOCK_APPRISE_LOG"
   [ "$status" -eq 0 ]
+  local attached_path
+  attached_path="$(grep -oE '/tmp/snapraid_info_msg\.[A-Za-z0-9]+\.txt' "$MOCK_APPRISE_LOG" | head -n 1)"
+  [ -n "$attached_path" ]
   run grep "The output is attached" "$MOCK_APPRISE_LOG"
   [ "$status" -eq 0 ]
   # Temp file should be cleaned up after notify_snapraid_info finishes
-  [ ! -f /tmp/snapraid_info_msg.txt ]
+  [ ! -f "$attached_path" ]
 }

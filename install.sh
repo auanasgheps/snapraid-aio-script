@@ -14,7 +14,7 @@ DEFAULT_INSTALL_DIR="/usr/sbin/snapraid-aio"
 GITHUB_API_BASE="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}"
 
 # Explicit allowlist of system-section keys that users are documented to override.
-OVERRIDABLE_SYSTEM_KEYS=("SNAPRAID_BIN" "MAIL_BIN" "TMP_OUTPUT" "SNAPRAID_LOG")
+OVERRIDABLE_SYSTEM_KEYS=("SNAPRAID_BIN" "MAIL_BIN" "EMAIL_SUBJECT_PREFIX" "TMP_OUTPUT" "SNAPRAID_LOG")
 
 # CLI option defaults
 TARGET_DIR=""
@@ -553,14 +553,14 @@ fetch_release() {
 
   if [ -n "$sums_url" ] && command_exists sha256sum; then
     local sums_path="${TMP_DIR}/SHA256SUMS"
-    if curl -fsSL -m 15 --retry 3 -o "$sums_path" "$sums_url"; then
-      log_info "Verifying release checksums..."
-      if ! (cd "$dest_dir" && sha256sum -c "$sums_path"); then
-        log_error "Checksum verification failed! Aborting installation."
-        exit 1
-      fi
-    else
-      log_warn "SHA256SUMS was listed on the release but could not be downloaded; skipping checksum verification."
+    if ! curl -fsSL -m 15 --retry 3 -o "$sums_path" "$sums_url"; then
+      log_error "SHA256SUMS was listed on the release (${sums_url}) but could not be downloaded. Aborting installation."
+      exit 1
+    fi
+    log_info "Verifying release checksums..."
+    if ! (cd "$dest_dir" && sha256sum -c "$sums_path"); then
+      log_error "Checksum verification failed! Aborting installation."
+      exit 1
     fi
   fi
 }

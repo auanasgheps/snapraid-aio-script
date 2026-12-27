@@ -260,3 +260,32 @@ EOF
   [[ "$output" =~ "wait time (total, less is better)" ]]
   [[ "$output" =~ "SCRUB - Everything OK" ]]
 }
+
+@test "send_mail: keeps inline backtick code spans inline instead of bordered pre blocks" {
+  EMAIL_ADDRESS="admin@example.com"
+
+  run send_mail <<'EOF'
+The specified file `/etc/snapraid.conf` does not exist.
+EOF
+
+  [ "$status" -eq 0 ]
+  [ -f "$MOCK_MAIL_BODY" ]
+  run cat "$MOCK_MAIL_BODY"
+  [[ "$output" =~ "<code>/etc/snapraid.conf</code>" ]]
+  [[ ! "$output" =~ "<pre" ]]
+}
+
+@test "send_mail: falls back to plain text body if format_email_html fails" {
+  EMAIL_ADDRESS="admin@example.com"
+  format_email_html() { return 1; }
+
+  run send_mail <<'EOF'
+Fallback plain report body
+EOF
+
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "Failed to format email as HTML" ]]
+  [ -f "$MOCK_MAIL_BODY" ]
+  run cat "$MOCK_MAIL_BODY"
+  [[ "$output" =~ "Fallback plain report body" ]]
+}

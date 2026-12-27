@@ -105,3 +105,24 @@ teardown() { :; }
   [[ "$output" =~ "Error: Apprise binary not found or not executable" ]]
   [[ ! "$output" =~ "command not found" ]]
 }
+
+@test "notify_warning: fast-path discovers pipx apprise shim when APPRISE_BIN is unset" {
+  if [ -x "/usr/local/bin/apprise" ] || [ -x "/usr/bin/apprise" ]; then
+    skip "system apprise binary present; takes precedence over pipx shim"
+  fi
+  local fake_home="$BATS_TEST_TMPDIR/caller_home"
+  mkdir -p "$fake_home/.local/bin"
+  cp "$BATS_TEST_TMPDIR/bin/apprise" "$fake_home/.local/bin/apprise"
+  chmod +x "$fake_home/.local/bin/apprise"
+
+  command_exists() { [ "$1" != "apprise" ] && command -v "$1" >/dev/null 2>&1; }
+  user_home() { echo "$fake_home"; }
+
+  APPRISE=1
+  APPRISE_BIN=""
+  AIO_CALLER_USER="testcaller"
+
+  notify_warning
+  [ -e "$APPRISE_SENTINEL" ]
+  [ "$APPRISE_BIN" = "$fake_home/.local/bin/apprise" ]
+}

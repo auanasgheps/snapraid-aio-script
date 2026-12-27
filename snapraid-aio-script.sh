@@ -1090,12 +1090,20 @@ notify_warning() {
 
   # Fast-path Apprise discovery if notify_warning is called before init
   if { [ "$APPRISE" -eq 1 ] || [ "$APPRISE_EMAIL" -eq 1 ]; } && [ -z "${APPRISE_BIN:-}" ]; then
+    local caller_home=""
+    if [ -n "${AIO_CALLER_USER:-}" ]; then
+      caller_home="$(user_home "$AIO_CALLER_USER" 2>/dev/null || true)"
+    fi
     if command_exists apprise; then
       APPRISE_BIN="$(command -v apprise)"
     elif [ -x "/usr/local/bin/apprise" ]; then
       APPRISE_BIN="/usr/local/bin/apprise"
     elif [ -x "/usr/bin/apprise" ]; then
       APPRISE_BIN="/usr/bin/apprise"
+    elif [ -n "$caller_home" ] && [ -x "$caller_home/.local/bin/apprise" ]; then
+      APPRISE_BIN="$caller_home/.local/bin/apprise"
+    elif [ -x "${HOME:-/root}/.local/bin/apprise" ]; then
+      APPRISE_BIN="${HOME:-/root}/.local/bin/apprise"
     fi
   fi
 
@@ -1179,19 +1187,21 @@ notify_snapraid_info() {
       mklog "WARN: Apprise binary not found or not executable. Summary notification could not be sent."
     else
       # Create temp file to attach if needed
+      local info_tmp_file=""
+      local apprise_attach_args=()
       if [ "${#INFO_MESSAGE}" -gt 2000 ]; then
-        echo "$INFO_MESSAGE" >/tmp/snapraid_info_msg.txt
-        APPRISE_ATTACHMENT="-a /tmp/snapraid_info_msg.txt"
+        info_tmp_file=$(mktemp /tmp/snapraid_info_msg.XXXXXX.txt)
+        echo "$INFO_MESSAGE" >"$info_tmp_file"
+        apprise_attach_args=(-a "$info_tmp_file")
         APPRISE_BODY="⚠️ SnapRAID output exceeds 2000 characters. The output is attached."
       else
-        APPRISE_ATTACHMENT=""
         APPRISE_BODY="$INFO_MESSAGE"
       fi
 
       for APPRISE_URL_U in "${APPRISE_URL[@]}"; do
         if [[ "$APPRISE_URL_U" == *"discord://"* ]]; then
           # For Discord, use the URL without format (markdown) parameter
-          "$APPRISE_BIN" -v -b "$APPRISE_BODY" $APPRISE_ATTACHMENT "$APPRISE_URL_U"
+          "$APPRISE_BIN" -v -b "$APPRISE_BODY" "${apprise_attach_args[@]}" "$APPRISE_URL_U"
         else
           # For all other services, use markdown formatting
           if [[ "$APPRISE_URL_U" == *"?"* ]]; then
@@ -1199,12 +1209,14 @@ notify_snapraid_info() {
           else
             APPRISE_URL_FORMAT="${APPRISE_URL_U}?format=markdown"
           fi
-          "$APPRISE_BIN" -v -b "$APPRISE_BODY" $APPRISE_ATTACHMENT "$APPRISE_URL_FORMAT"
+          "$APPRISE_BIN" -v -b "$APPRISE_BODY" "${apprise_attach_args[@]}" "$APPRISE_URL_FORMAT"
         fi
       done
 
       # Clean up temp file if it was used
-      rm -f /tmp/snapraid_info_msg.txt
+      if [ -n "$info_tmp_file" ]; then
+        rm -f "$info_tmp_file"
+      fi
     fi
   fi
 }
@@ -1231,7 +1243,10 @@ import html
 import re
 import sys
 
-import markdown
+try:
+    import markdown
+except ImportError:
+    markdown = None
 
 FRAME_STYLE = "border:1px solid #d1d5db; border-radius:6px; padding:10px 12px; margin:8px 0;"
 PRE_SCROLL_STYLE = "overflow-x:auto; -webkit-overflow-scrolling:touch;"
@@ -1448,6 +1463,20 @@ def render_status_block(raw_text):
 
 def main():
     raw_input = sys.stdin.read()
+    if markdown is None:
+        sys.stderr.write(
+            "WARNING: python3-markdown is not installed. Falling back to plain preformatted HTML email.\n"
+        )
+        document = (
+            '<!DOCTYPE html><html><head><meta charset="UTF-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1.0"></head>'
+            '<body style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;'
+            'font-size:13px;line-height:1.5;margin:0;padding:12px;">'
+            f"{wrap_pre(raw_input, True)}</body></html>"
+        )
+        sys.stdout.write(document)
+        return
+
     placeholders = {}
 
     def extract_fenced(pattern, renderer, text):
@@ -1464,8 +1493,20 @@ def main():
     text = extract_fenced(r"^(### SnapRAID Status)\s*\n```\s*\n(.*?)```", render_status_block, text)
 
     normalized_lines = []
+    in_fence = False
     for line in text.splitlines():
-        if line.strip() in placeholders:
+        if re.match(r"^```\s*$", line):
+            if not in_fence:
+                normalized_lines.append("")
+                normalized_lines.append("```")
+                in_fence = True
+            else:
+                normalized_lines.append("```")
+                normalized_lines.append("")
+                in_fence = False
+        elif in_fence:
+            normalized_lines.append(line)
+        elif line.strip() in placeholders:
             normalized_lines.append("")
             normalized_lines.append(line.strip())
             normalized_lines.append("")
@@ -1474,11 +1515,12 @@ def main():
         else:
             normalized_lines.append(line + "  ")
 
-    html_body = markdown.markdown("\n".join(normalized_lines))
+    html_body = markdown.markdown("\n".join(normalized_lines), extensions=["fenced_code"])
 
-    # Ensure any remaining code blocks render wait-time charts as bars or scrollable <pre>
+    # Ensure fenced code blocks render wait-time charts as bars or scrollable <pre>,
+    # while leaving inline <code> spans untouched.
     html_body = re.sub(
-        r"(?:<pre>)?<code>(.*?)</code>(?:</pre>)?",
+        r"<pre><code[^>]*>(.*?)</code></pre>",
         lambda m: render_code_block(m.group(1)),
         html_body,
         flags=re.DOTALL,
@@ -1506,9 +1548,13 @@ PYEOF
 
 # Process and mail the email body read from stdin.
 send_mail() {
-  local body
-  body=$(cat)
-  body=$(echo "$body" | format_email_html)
+  local raw_body body
+  raw_body=$(cat)
+  if ! body=$(printf '%s\n' "$raw_body" | format_email_html) || [ -z "$body" ]; then
+    echo "WARNING: Failed to format email as HTML (is python3/python3-markdown installed?). Sending plain text fallback."
+    mklog "WARN: Failed to format email as HTML. Sending plain text fallback."
+    body="$raw_body"
+  fi
 
   if [ -x "$HOOK_NOTIFICATION" ]; then
     echo -e "Notification user script is set. Calling it as user ${AIO_CALLER_USER:-nobody} [$(date)]"

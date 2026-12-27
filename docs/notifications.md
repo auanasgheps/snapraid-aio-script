@@ -31,7 +31,7 @@ The script notifies when a job starts, completes, or fails, and can optionally a
 | `APPRISE` | `0` | Set to `1` to enable Apprise notifications. |
 | `APPRISE_URL` | `()` | Array of one or more Apprise service URLs separated by spaces. |
 | `APPRISE_ATTACH` | `0` | Set to `1` to attach the full output log when a warning is issued (supported by select services). |
-| `APPRISE_ON_ERROR_ONLY` | `0` | Set to `1` to suppress Apprise notifications on successful runs (warnings and errors are still sent). Does not affect `APPRISE_EMAIL`. |
+| `APPRISE_ON_ERROR_ONLY` | `0` | Set to `1` to suppress Apprise job start/success notifications on successful runs (warnings and errors are still sent). Does not affect `APPRISE_EMAIL` or service notifications (`SMART_LOG_NOTIFY`, `SNAP_STATUS_NOTIFY`, `CHECK_UPDATES`). |
 
 **Example:**
 ```bash

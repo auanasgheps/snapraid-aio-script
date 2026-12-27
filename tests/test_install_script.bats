@@ -39,6 +39,7 @@ SERVICES="container1 container2 container3"
 SNAPRAID_BIN="$(command -v snapraid)"
 MAIL_BIN="/usr/bin/mailx"
 CHK_FAIL=0
+EMAIL_SUBJECT_PREFIX="(SnapRAID on $(hostname))"
 SYNC_WARN_FILE="$CURRENT_DIR/snapRAID.warnCount"
 TMP_OUTPUT="/tmp/snapRAID.out"
 SNAPRAID_LOG="/var/log/snapraid.log"
@@ -121,6 +122,7 @@ SERVICES="plex $(touch /tmp/should_never_exist_test_marker)"
 SNAPRAID_BIN="$(command -v snapraid)"
 MAIL_BIN="/usr/bin/custom-mailx"
 CHK_FAIL=1
+EMAIL_SUBJECT_PREFIX="[NAS:Prod] SnapRAID"
 SYNC_WARN_FILE="/old/path/warnCount"
 TMP_OUTPUT="/tmp/snapRAID.out"
 SNAPRAID_LOG="/var/log/snapraid.log"
@@ -158,6 +160,7 @@ EOF
   grep -qF 'SNAPRAID_LOG_DIR="$HOME"' "$DEST_DIR/script-config.conf"
   grep -qF 'SERVICES="plex $(touch /tmp/should_never_exist_test_marker)"' "$DEST_DIR/script-config.conf"
   grep -qF 'MAIL_BIN="/usr/bin/custom-mailx"' "$DEST_DIR/script-config.conf"
+  grep -qF 'EMAIL_SUBJECT_PREFIX="[NAS:Prod] SnapRAID"' "$DEST_DIR/script-config.conf"
 
   # Internal runtime vars come from new template
   grep -qF 'CHK_FAIL=0' "$DEST_DIR/script-config.conf"
@@ -420,6 +423,14 @@ EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"Checksum verification failed"* ]]
   [ ! -e "$bad_dest" ]
+
+  # Failed SHA256SUMS download aborts (fail closed)
+  local fail_dest="$BATS_TEST_TMPDIR/fail_dest"
+  MOCK_SUMS_FILE="/nonexistent/SHA256SUMS" PATH="${mock_bin}:${PATH}" \
+    run bash "$INSTALL_SCRIPT" --dir "$fail_dest"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not be downloaded"* ]]
+  [ ! -e "$fail_dest" ]
 }
 
 @test "install.sh: fails with permission error on unwritable target directory" {
