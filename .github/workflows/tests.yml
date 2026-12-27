@@ -22,7 +22,7 @@ jobs:
         uses: mfinelli/setup-shfmt@v4
 
       - name: Check formatting
-        run: shfmt -i 2 -ci -bn --diff snapraid-aio-script.sh
+        run: shfmt -i 2 -ci -bn --diff snapraid-aio-script.sh install.sh
 
   bats:
     runs-on: ubuntu-22.04
@@ -37,7 +37,7 @@ jobs:
           sudo npm install -g bats
 
       - name: ShellCheck
-        run: shellcheck --severity=error snapraid-aio-script.sh
+        run: shellcheck --severity=error snapraid-aio-script.sh install.sh
 
       - name: Make test mocks executable
         run: chmod +x tests/mock/*

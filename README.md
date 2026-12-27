@@ -39,12 +39,17 @@ Contributions are welcome!
 
 ## Quick Start
 
-1. Download the latest archive from [Releases](https://github.com/auanasgheps/snapraid-aio-script/releases) and extract it (e.g., `/usr/sbin/snapraid`).
-2. Make the script executable: `chmod +x snapraid-aio-script.sh`
-3. Review and customize `script-config.conf` (defaults are reasonable starting points).
-4. If starting with empty disks, run `snapraid sync` manually once, then test with `./snapraid-aio-script.sh --dry-run` before scheduling a daily cron/OMV task.
+Install or upgrade in one command (defaults to `/usr/sbin/snapraid-aio` and migrates your existing `script-config.conf` automatically):
 
-For full instructions, see [Installation & Upgrade](docs/installation.md).
+```bash
+curl -fsSL https://raw.githubusercontent.com/auanasgheps/snapraid-aio-script/master/install.sh | sudo bash
+```
+
+Then:
+1. Review and customize `/usr/sbin/snapraid-aio/script-config.conf` (defaults are reasonable starting points).
+2. If starting with empty disks, run `snapraid sync` manually once, then test with `/usr/sbin/snapraid-aio/snapraid-aio-script.sh --dry-run` before scheduling a daily cron/OMV task.
+
+For full instructions, options (`--dir`, `--dry-run`, `--version`, `--source-dir`), and manual/offline installation, see [Installation & Upgrade](docs/installation.md).
 
 ---
 

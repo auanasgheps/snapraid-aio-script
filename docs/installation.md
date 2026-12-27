@@ -46,11 +46,53 @@ Since OMV7, the OpenMediaVault SnapRAID plugin supports multiple arrays, meaning
 
 ---
 
-## Manual Installation
+## Automated Installation & Upgrade (Recommended)
+
+Run the installer script to install the latest release into `/usr/sbin/snapraid-aio` (or auto-detect and upgrade an existing installation in place):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/auanasgheps/snapraid-aio-script/master/install.sh | sudo bash
+```
+
+On upgrades, `install.sh`:
+- Backs up your existing `snapraid-aio-script.sh` and `script-config.conf` directly in the install directory (`*.bak.<version>`).
+- Verifies release checksums (`SHA256SUMS`) when published and validates syntax with `bash -n`.
+- Migrates your existing user settings verbatim into the new `script-config.conf` template (never executing/sourcing the old config), including legacy `v3.3.x` `script-config.sh` files, keeps newly added options at their defaults, and warns about any unrecognized/removed keys.
+- Leaves state files (`snapRAID.warnCount`, `snapRAID.scrubCount`) untouched.
+- Refuses to overwrite package-managed installations (such as `openmediavault-snapraid-aio`).
+
+Common options:
+
+```bash
+# Install to a custom directory
+curl -fsSL https://raw.githubusercontent.com/auanasgheps/snapraid-aio-script/master/install.sh | sudo bash -s -- --dir /opt/snapraid-aio-script
+
+# Preview an upgrade and config migration without writing changes
+curl -fsSL https://raw.githubusercontent.com/auanasgheps/snapraid-aio-script/master/install.sh | sudo bash -s -- --dry-run
+
+# Install a specific release tag
+curl -fsSL https://raw.githubusercontent.com/auanasgheps/snapraid-aio-script/master/install.sh | sudo bash -s -- --version v3.5
+
+# Offline install/upgrade from an extracted release directory
+sudo ./install.sh --source-dir /path/to/extracted-release
+```
+
+After a fresh install, configure `/usr/sbin/snapraid-aio/script-config.conf` and schedule a daily run:
+- **OpenMediaVault:** Go to **System > Scheduled Tasks** and create a daily task.
+- **Standard Linux (`crontab -e`):** Add a cron entry, for example to run daily at midnight:
+  ```cron
+  0 0 * * * /usr/sbin/snapraid-aio/snapraid-aio-script.sh
+  ```
+
+---
+
+## Manual / Offline Installation
+
+Use this only if you prefer not to run `install.sh` or are installing in an offline environment without `--source-dir`.
 
 1. **Install dependencies manually** if your distribution does not use `apt` (see [Requirements](#requirements)).
 2. **Download** the latest archive from [Releases](https://github.com/auanasgheps/snapraid-aio-script/releases).
-3. **Extract** the archive to your preferred directory, for example `/usr/sbin/snapraid`.
+3. **Extract** the archive to your preferred directory, for example `/usr/sbin/snapraid-aio`.
 4. **Make the script executable:**
    ```bash
    chmod +x snapraid-aio-script.sh
@@ -64,7 +106,7 @@ Since OMV7, the OpenMediaVault SnapRAID plugin supports multiple arrays, meaning
    - **OpenMediaVault:** Go to **System > Scheduled Tasks** and create a daily task.
    - **Standard Linux (`crontab -e`):** Add a cron entry, for example to run daily at midnight:
      ```cron
-     0 0 * * * /usr/sbin/snapraid-aio-script.sh
+     0 0 * * * /usr/sbin/snapraid-aio/snapraid-aio-script.sh
      ```
      You can use [Crontab Guru](https://crontab.guru/) to choose a schedule, and append [command-line arguments](usage-and-options.md#command-line-arguments) if needed.
 
@@ -86,9 +128,9 @@ You can validate your configuration without modifying the array or sending notif
 
 ## Upgrading
 
-When upgrading from an earlier version of the script, **do not reuse your old `script-config.conf`**.
+The recommended way to upgrade is to re-run `install.sh` (see [Automated Installation & Upgrade](#automated-installation--upgrade-recommended)), which backs up your old files and migrates your existing `script-config.conf` into the new template automatically.
 
-The script checks `CONFIG_VERSION` against `SNAPSCRIPTVERSION` at startup and exits if they do not match. Instead, copy your preferences into the new `script-config.conf` included in the release archive.
+If upgrading **manually**, do not reuse your old `script-config.conf`. The script checks `CONFIG_VERSION` against `SNAPSCRIPTVERSION` at startup and exits if they do not match. Copy your preferences into the new `script-config.conf` included in the release archive instead.
 
 ---
 
